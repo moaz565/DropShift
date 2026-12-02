@@ -195,7 +195,21 @@ internal sealed record CliArgs(
 
 internal static class Ui
 {
-    public static void Info(string text) => MessageBox.Show(text, "DropShift", MessageBoxButtons.OK, MessageBoxIcon.Information);
-    public static void Error(string text) => MessageBox.Show(text, "DropShift", MessageBoxButtons.OK, MessageBoxIcon.Error);
-    public static bool Ask(string text) => MessageBox.Show(text, "DropShift", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
+    public static void Info(string text) => Show(text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+    public static void Error(string text) => Show(text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+    public static bool Ask(string text) => Show(text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
+
+    private static DialogResult Show(string text, MessageBoxButtons buttons, MessageBoxIcon icon)
+    {
+        using var owner = new Form
+        {
+            Icon = ProgressForm.LoadAppIcon(),
+            ShowInTaskbar = false,
+            FormBorderStyle = FormBorderStyle.None,
+            Size = Size.Empty,
+            StartPosition = FormStartPosition.CenterScreen,
+            Opacity = 0
+        };
+        return MessageBox.Show(owner, text, "DropShift", buttons, icon);
+    }
 }

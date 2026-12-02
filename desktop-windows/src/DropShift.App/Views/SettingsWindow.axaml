@@ -2,6 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="DropShift.Desktop.Views.SettingsWindow"
         Title="DropShift settings" Width="580" Height="700"
+        Icon="avares://DropShift.App/Assets/dropshift.ico"
         WindowStartupLocation="CenterScreen">
   <ScrollViewer>
     <StackPanel Margin="24" Spacing="14">

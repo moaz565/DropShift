@@ -39,6 +39,7 @@ internal sealed class ProgressForm : Form
         _work = work; _cts = cts; _poll = poll; _succeeded = succeeded; _autoCloseSeconds = autoCloseSeconds; _getOutputPath = getOutputPath;
 
         Text = title;
+        Icon = LoadAppIcon();
         ClientSize = new Size(424, 126);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -56,6 +57,16 @@ internal sealed class ProgressForm : Form
         _cancel.Click += (_, _) => { if (_work.IsCompleted) Close(); else RequestCancel(); };
         _timer.Tick += OnTick;
         Shown += (_, _) => _timer.Start();
+    }
+
+    internal static Icon? LoadAppIcon()
+    {
+        try
+        {
+            var exe = Environment.ProcessPath;
+            return !string.IsNullOrEmpty(exe) && File.Exists(exe) ? Icon.ExtractAssociatedIcon(exe) : null;
+        }
+        catch { return null; }
     }
 
     private static void RevealInExplorer(string? path)

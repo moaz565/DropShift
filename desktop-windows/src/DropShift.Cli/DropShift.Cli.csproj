@@ -5,6 +5,7 @@
     <OutputType>WinExe</OutputType>
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>DropShift.Cli</AssemblyName>
+    <ApplicationIcon>..\DropShift.Core\Assets\dropshift.ico</ApplicationIcon>
     <PublishSingleFile>true</PublishSingleFile>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>

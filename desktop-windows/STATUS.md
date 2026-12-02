@@ -1,3 +1,23 @@
+# STATUS (post-M7 — app icon)
+
+Windows: 10.0.26300 (Windows 11)   .NET SDK: 8.0.428   Date: 2026-12-02
+
+## Post-M7 — Application and window icon
+
+**Changes:**
+- Copied `dropshift.ico` and `dropshift-icon-1024.png` into `desktop-windows/src/DropShift.Core/Assets/` without modifying/redrawing them.
+- Set `<ApplicationIcon>..\DropShift.Core\Assets\dropshift.ico</ApplicationIcon>` in `DropShift.Cli.csproj` and `DropShift.App.csproj`.
+- Added `AvaloniaResource` for `Assets\dropshift.ico` in `DropShift.App.csproj` and set `Icon="avares://DropShift.App/Assets/dropshift.ico"` on `SettingsWindow.axaml`, `OptionsWindow.axaml`, and `DropWindow.axaml`.
+- Set `ProgressForm.Icon` and `Ui` dialog owner `Icon` via `Icon.ExtractAssociatedIcon(Environment.ProcessPath!)` in `DropShift.Cli`.
+- Verified `ContextMenuRegistrar` `Icon` registry value remains `"%LOCALAPPDATA%\DropShift\DropShift.Cli.exe",0`.
+
+**Built & Tested:**
+- `dotnet build desktop-windows/DropShift.sln -c Release` → Build succeeded. 0 Warning(s) 0 Error(s).
+- `dotnet test desktop-windows/DropShift.sln -c Release --no-build` → Passed! **74/74** tests in `DropShift.Core.Tests`.
+- `install.ps1` → `DropShift.Cli.exe` published (`ExtractAssociatedIcon` = `32x32`); `DropShift.App.exe` publish blocked because an existing `DropShift.App.exe` window is open on the user's desktop (`LEFTOVER=1`). Needs user to close `DropShift.App.exe` and re-run `install.ps1` (and optionally restart Explorer to clear Windows icon cache).
+
+---
+
 # STATUS (post-M7 — Drop Window, Show in folder, per-target options, log cleanup, mixed-type menu)
 
 Windows: 10.0.26300 (Windows 11)   .NET SDK: 8.0.428   Date: 2026-12-02
