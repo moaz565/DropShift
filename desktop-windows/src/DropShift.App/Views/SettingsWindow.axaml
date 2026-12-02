@@ -1,0 +1,45 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="DropShift.Desktop.Views.SettingsWindow"
+        Title="DropShift settings" Width="580" Height="700"
+        WindowStartupLocation="CenterScreen">
+  <ScrollViewer>
+    <StackPanel Margin="24" Spacing="14">
+
+      <TextBlock Text="Right-click menu" FontSize="18" FontWeight="SemiBold"/>
+      <TextBlock Text="Quick presets shown in the menu (they appear under 'Convert with DropShift' for matching file types):" TextWrapping="Wrap"/>
+      <StackPanel x:Name="PresetList" Spacing="4"/>
+
+      <TextBlock Text="Where converted files go"/>
+      <ComboBox x:Name="OutputCombo" HorizontalAlignment="Stretch"/>
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+        <TextBox x:Name="CustomFolderBox" Watermark="Custom folder (used when 'Custom folder' is selected)"/>
+        <Button Grid.Column="1" Content="Browse…" Click="OnBrowseClick"/>
+      </Grid>
+
+      <TextBlock Text="If the output file already exists"/>
+      <ComboBox x:Name="ConflictCombo" HorizontalAlignment="Stretch"/>
+
+      <TextBlock Text="Multi-select batch window (ms) - how long the first process waits for the other selected files"/>
+      <NumericUpDown x:Name="BatchBox" Minimum="0" Maximum="5000" Increment="100"/>
+      <TextBlock Text="Show the progress window only if a job takes longer than (ms)"/>
+      <NumericUpDown x:Name="ShowAfterBox" Minimum="0" Maximum="10000" Increment="100"/>
+
+      <CheckBox x:Name="ClassicMenuCheck" Content="Windows 11: show the full classic right-click menu directly (needs Explorer restart)"/>
+
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <Button Content="Save &amp; update right-click menu" Classes="accent" Click="OnSaveClick"/>
+        <Button Content="Remove right-click menu" Click="OnRemoveClick"/>
+        <Button Content="Restart Explorer" Click="OnRestartExplorerClick"/>
+      </StackPanel>
+      <TextBlock x:Name="StatusText" TextWrapping="Wrap"/>
+
+      <Separator Margin="0,6"/>
+      <TextBlock Text="Engines" FontSize="18" FontWeight="SemiBold"/>
+      <TextBlock x:Name="EnginesText" TextWrapping="Wrap" FontFamily="Consolas"/>
+      <Button Content="Re-check engines" Click="OnRecheckClick" HorizontalAlignment="Left"/>
+
+      <TextBlock Text="Logs: %LOCALAPPDATA%\DropShift\logs    Settings: %APPDATA%\DropShift\settings.json" Opacity="0.6" TextWrapping="Wrap"/>
+    </StackPanel>
+  </ScrollViewer>
+</Window>

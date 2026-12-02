@@ -1,0 +1,168 @@
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using DropShift.Core.Models;
+using DropShift.Core.Services;
+
+namespace DropShift.Desktop.Views;
+
+public partial class OptionsWindow : Window
+{
+    private readonly string[] _files;
+    private UserPreferences _prefs = SettingsStore.Load();
+    private readonly IReadOnlyList<FormatTargetMeta> _targets;
+    private CancellationTokenSource? _cts;
+    private string? _missingWingetId;
+
+    public OptionsWindow() : this(Array.Empty<string>()) { } // used by the XAML previewer
+
+    public OptionsWindow(string[] files)
+    {
+        InitializeComponent();
+        _files = files;
+
+        FileSummaryText.Text = files.Length switch
+        {
+            0 => "DropShift",
+            1 => Path.GetFileName(files[0]),
+            _ => $"{files.Length} files selected"
+        };
+
+        _targets = FormatRouter.GetValidTargets(files);
+        FormatCombo.ItemsSource = _targets.Select(t => t.Label).ToList();
+
+        BitrateCombo.ItemsSource = new[] { "128", "192", "256", "320" };
+        BitrateCombo.SelectedItem = _prefs.Defaults.AudioBitrateKbps.ToString();
+        if (BitrateCombo.SelectedIndex < 0) BitrateCombo.SelectedIndex = 1;
+
+        PdfCompressCombo.ItemsSource = new[] { "screen", "ebook", "printer" };
+        PdfCompressCombo.SelectedItem = _prefs.Defaults.PdfCompression;
+        if (PdfCompressCombo.SelectedIndex < 0) PdfCompressCombo.SelectedIndex = 1;
+
+        ConflictCombo.ItemsSource = new[] { "Rename (name (1).ext)", "Overwrite", "Skip" };
+        ConflictCombo.SelectedIndex = (int)_prefs.Defaults.ConflictPolicy;
+
+        CrfSlider.Value = _prefs.Defaults.VideoCrf;
+        MaxWidthBox.Value = _prefs.Defaults.VideoMaxWidth ?? 0;
+        QualitySlider.Value = _prefs.Defaults.ImageQuality;
+        ScaleSlider.Value = _prefs.Defaults.ImageScalePercent;
+        DpiBox.Value = _prefs.Defaults.PdfDpi;
+
+        QualitySlider.PropertyChanged += (_, _) => RefreshLabels();
+        ScaleSlider.PropertyChanged += (_, _) => RefreshLabels();
+        CrfSlider.PropertyChanged += (_, _) => RefreshLabels();
+        FormatCombo.SelectionChanged += (_, _) => UpdatePanels();
+
+        if (_targets.Count > 0) FormatCombo.SelectedIndex = 0;
+        else StatusText.Text = "No conversions are available for this selection.";
+        RefreshLabels();
+        UpdatePanels();
+    }
+
+    private string CurrentTarget => FormatCombo.SelectedIndex >= 0 && FormatCombo.SelectedIndex < _targets.Count
+        ? _targets[FormatCombo.SelectedIndex].Id : "";
+
+    private void RefreshLabels()
+    {
+        QualityLabel.Text = $"Quality: {(int)QualitySlider.Value}%";
+        ScaleLabel.Text = $"Size: {(int)ScaleSlider.Value}% of original";
+        CrfLabel.Text = $"Quality (CRF {(int)CrfSlider.Value}, lower = better, bigger file)";
+    }
+
+    private void UpdatePanels()
+    {
+        var id = CurrentTarget;
+        AudioPanel.IsVisible = id == "mp3";
+        VideoPanel.IsVisible = id == "mp4-compressed";
+        ImagePanel.IsVisible = id is "png" or "jpg" or "webp";
+        ImageQualityRow.IsVisible = id is "jpg" or "webp";
+        PdfCompressRow.IsVisible = id == "pdf-compress";
+        PdfDpiRow.IsVisible = id is "pdf-pages-png" or "pdf-pages-jpg";
+        PageRangeRow.IsVisible = id == "pdf-extract";
+        WatermarkRow.IsVisible = id == "pdf-watermark";
+    }
+
+    private ConversionOptions BuildOptions()
+    {
+        int width = (int)(MaxWidthBox.Value ?? 0);
+        return _prefs.Defaults with
+        {
+            AudioBitrateKbps = int.TryParse(BitrateCombo.SelectedItem?.ToString(), out var br) ? br : _prefs.Defaults.AudioBitrateKbps,
+            VideoCrf = (int)CrfSlider.Value,
+            VideoMaxWidth = width > 0 ? width : null,
+            ImageQuality = (int)QualitySlider.Value,
+            ImageScalePercent = (int)ScaleSlider.Value,
+            PdfCompression = PdfCompressCombo.SelectedItem?.ToString() ?? "ebook",
+            PdfDpi = (int)(DpiBox.Value ?? 150),
+            PageRange = PageRangeBox.Text ?? "",
+            WatermarkText = WatermarkBox.Text ?? "",
+            ConflictPolicy = (ConflictPolicy)Math.Max(0, ConflictCombo.SelectedIndex),
+        };
+    }
+
+    private void OnCancelClick(object? sender, RoutedEventArgs e)
+    {
+        if (_cts is not null) _cts.Cancel(); else Close();
+    }
+
+    private async void OnConvertClick(object? sender, RoutedEventArgs e)
+    {
+        var target = CurrentTarget;
+        if (string.IsNullOrEmpty(target) || _files.Length == 0) { Close(); return; }
+
+        var options = BuildOptions();
+        if (RememberCheck.IsChecked == true)
+        {
+            _prefs = _prefs with { Defaults = options with { PageRange = "", WatermarkText = "", OutputSuffix = "" } };
+            try { SettingsStore.Save(_prefs); } catch (Exception ex) { Log.Error("save defaults", ex); }
+        }
+
+        SetBusy(true);
+        _cts = new CancellationTokenSource();
+        try
+        {
+            var engine = new ConversionEngine(new EngineManager(_prefs));
+            var progress = new Progress<ConversionProgress>(p =>
+                StatusText.Text = $"{p.Stage}: {p.FileName}" + (p.Fraction is double f ? $" ({f:P0})" : ""));
+            var results = await Task.Run(() => engine.ConvertAsync(_files, target, options, _prefs, progress, _cts.Token));
+
+            var failed = results.Where(r => !r.Success).ToList();
+            if (failed.Count == 0) { Close(); return; }
+
+            StatusText.Text = string.Join("\n", failed.Select(f => f.ErrorMessage).Take(3));
+            _missingWingetId = failed.FirstOrDefault(f => f.MissingEngineId is not null)?.MissingEngineId;
+            InstallButton.IsVisible = _missingWingetId is not null;
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Options window conversion failed", ex);
+            StatusText.Text = ex.Message;
+        }
+        finally
+        {
+            _cts?.Dispose(); _cts = null;
+            SetBusy(false);
+        }
+    }
+
+    private async void OnInstallClick(object? sender, RoutedEventArgs e)
+    {
+        if (_missingWingetId is null) return;
+        SetBusy(true);
+        StatusText.Text = $"Installing {_missingWingetId} with winget…";
+        try
+        {
+            await new EngineManager(_prefs).InstallViaWingetAsync(_missingWingetId);
+            StatusText.Text = "Installed. Press Convert again.";
+            InstallButton.IsVisible = false;
+        }
+        catch (Exception ex) { Log.Error("winget install", ex); StatusText.Text = ex.Message; }
+        finally { SetBusy(false); }
+    }
+
+    private void SetBusy(bool busy)
+    {
+        Bar.IsVisible = busy;
+        ConvertButton.IsEnabled = !busy;
+        FormatCombo.IsEnabled = !busy;
+    }
+}

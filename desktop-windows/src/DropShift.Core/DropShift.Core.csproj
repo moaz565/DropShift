@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Versions are starting points: if restore complains, bump to latest stable.
+       Keep SkiaSharp equal to the version Avalonia.Skia pulls in (2.88.x for Avalonia 11.1/11.2). -->
+  <ItemGroup>
+    <PackageReference Include="Mammoth" Version="1.8.0" />
+    <PackageReference Include="Markdig" Version="0.37.0" />
+    <PackageReference Include="PdfSharpCore" Version="1.3.65" />
+    <PackageReference Include="ReverseMarkdown" Version="4.6.0" />
+    <PackageReference Include="SkiaSharp" Version="2.88.8" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,68 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="DropShift.Desktop.Views.OptionsWindow"
+        Title="DropShift" Width="460" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterScreen">
+  <StackPanel Margin="20" Spacing="12">
+    <TextBlock x:Name="FileSummaryText" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+
+    <StackPanel Spacing="4">
+      <TextBlock Text="Convert to"/>
+      <ComboBox x:Name="FormatCombo" HorizontalAlignment="Stretch"/>
+    </StackPanel>
+
+    <StackPanel x:Name="AudioPanel" Spacing="4">
+      <TextBlock Text="MP3 bitrate (kbps)"/>
+      <ComboBox x:Name="BitrateCombo" HorizontalAlignment="Stretch"/>
+    </StackPanel>
+
+    <StackPanel x:Name="VideoPanel" Spacing="4">
+      <TextBlock x:Name="CrfLabel" Text="Quality (CRF, lower = better, bigger file)"/>
+      <Slider x:Name="CrfSlider" Minimum="16" Maximum="34" Value="24" TickFrequency="1" IsSnapToTickEnabled="True"/>
+      <TextBlock Text="Max width in pixels (0 = keep original)"/>
+      <NumericUpDown x:Name="MaxWidthBox" Minimum="0" Maximum="7680" Increment="160" Value="1280"/>
+    </StackPanel>
+
+    <StackPanel x:Name="ImagePanel" Spacing="4">
+      <StackPanel x:Name="ImageQualityRow" Spacing="4">
+        <TextBlock x:Name="QualityLabel" Text="Quality"/>
+        <Slider x:Name="QualitySlider" Minimum="10" Maximum="100" Value="85"/>
+      </StackPanel>
+      <TextBlock x:Name="ScaleLabel" Text="Size"/>
+      <Slider x:Name="ScaleSlider" Minimum="10" Maximum="100" Value="100"/>
+    </StackPanel>
+
+    <StackPanel x:Name="PdfCompressRow" Spacing="4">
+      <TextBlock Text="PDF compression"/>
+      <ComboBox x:Name="PdfCompressCombo" HorizontalAlignment="Stretch"/>
+    </StackPanel>
+    <StackPanel x:Name="PdfDpiRow" Spacing="4">
+      <TextBlock Text="Page image resolution (DPI)"/>
+      <NumericUpDown x:Name="DpiBox" Minimum="72" Maximum="600" Increment="50" Value="150"/>
+    </StackPanel>
+    <StackPanel x:Name="PageRangeRow" Spacing="4">
+      <TextBlock Text="Pages to extract (e.g. 1-3,7)"/>
+      <TextBox x:Name="PageRangeBox"/>
+    </StackPanel>
+    <StackPanel x:Name="WatermarkRow" Spacing="4">
+      <TextBlock Text="Watermark text"/>
+      <TextBox x:Name="WatermarkBox"/>
+    </StackPanel>
+
+    <StackPanel Spacing="4">
+      <TextBlock Text="If the output file already exists"/>
+      <ComboBox x:Name="ConflictCombo" HorizontalAlignment="Stretch"/>
+    </StackPanel>
+
+    <CheckBox x:Name="RememberCheck" Content="Remember these settings as my defaults"/>
+
+    <TextBlock x:Name="StatusText" TextWrapping="Wrap"/>
+    <ProgressBar x:Name="Bar" IsIndeterminate="True" IsVisible="False"/>
+
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+      <Button x:Name="InstallButton" Content="Install with winget" IsVisible="False" Click="OnInstallClick"/>
+      <Button Content="Cancel" Click="OnCancelClick"/>
+      <Button x:Name="ConvertButton" Content="Convert" Classes="accent" Click="OnConvertClick"/>
+    </StackPanel>
+  </StackPanel>
+</Window>

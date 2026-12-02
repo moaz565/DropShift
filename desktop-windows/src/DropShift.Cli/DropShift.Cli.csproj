@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- WinExe = no console window flash on right-click. WinForms is used ONLY for the tiny
+       progress window / message boxes. Do not add Avalonia here: this exe must start fast. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>DropShift.Cli</AssemblyName>
+    <PublishSingleFile>true</PublishSingleFile>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\DropShift.Core\DropShift.Core.csproj" />
+  </ItemGroup>
+</Project>

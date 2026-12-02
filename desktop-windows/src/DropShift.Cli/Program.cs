@@ -1,0 +1,186 @@
+using DropShift.Core.Models;
+using DropShift.Core.Services;
+using DropShift.Core.Shell;
+
+namespace DropShift.Cli;
+
+/// <summary>
+/// The right-click entry point. Explorer starts this exe, it converts and EXITS. No tray icon, no service,
+/// no startup entry, nothing stays in memory afterwards. Keep it that way (see ANTIGRAVITY_HANDOFF.md, rule P0).
+///
+///   DropShift.Cli.exe --to <targetId> <files...>
+///   DropShift.Cli.exe --preset <presetId> <files...>
+///   DropShift.Cli.exe --install-menu | --uninstall-menu | --classic-menu on|off | --probe   [--quiet]
+/// </summary>
+internal static class Program
+{
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        Application.SetHighDpiMode(HighDpiMode.SystemAware);
+        try
+        {
+            return Run(CliArgs.Parse(args));
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Fatal", ex);
+            Ui.Error($"DropShift crashed:\n{ex.Message}\n\nLog: {Log.CurrentFile}");
+            return 2;
+        }
+    }
+
+    private static int Run(CliArgs a)
+    {
+        // ---- maintenance commands (used by install.ps1 and the settings app) ----
+        if (a.InstallMenu)
+        {
+            SettingsStore.EnsureExists();
+            ContextMenuRegistrar.Apply(SettingsStore.Load());
+            if (!a.Quiet) Ui.Info("Right-click menu registered.");
+            return 0;
+        }
+        if (a.UninstallMenu)
+        {
+            ContextMenuRegistrar.Remove();
+            if (!a.Quiet) Ui.Info("Right-click menu removed.");
+            return 0;
+        }
+        if (a.ClassicMenu is not null)
+        {
+            ContextMenuRegistrar.SetClassicWindows11Menu(a.ClassicMenu.Equals("on", StringComparison.OrdinalIgnoreCase));
+            if (!a.Quiet) Ui.Info("Done. Restart Explorer (or sign out/in) for this to take effect.");
+            return 0;
+        }
+        if (a.Probe)
+        {
+            var lines = new EngineManager().ProbeAll().Select(s => $"{(s.Available ? "[x]" : "[ ]")} {s.Name}\n      {s.Path ?? s.InstallHint}");
+            Ui.Info(string.Join("\n", lines));
+            return 0;
+        }
+
+        // ---- conversion ----
+        var prefs = SettingsStore.Load();
+        var files = a.Files.Select(Path.GetFullPath).ToList();
+        if (files.Count == 0)
+        {
+            if (!a.Quiet) Ui.Info("Usage: DropShift.Cli.exe --to <format> <files...>   or   --preset <id> <files...>");
+            return 0;
+        }
+
+        // Explorer starts one process per selected file; the first one becomes the leader and collects the rest.
+        var batchKey = a.Preset ?? a.To ?? "pdf";
+        if (prefs.BatchWindowMs > 0 &&
+            !BatchCollector.JoinOrLeadAsync(batchKey, files, prefs.BatchWindowMs).GetAwaiter().GetResult())
+            return 0; // handed our files to the leader
+
+        files = files.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(f => f, new NaturalComparer()).ToList();
+
+        string target;
+        var options = prefs.Defaults;
+        if (a.Preset is not null)
+        {
+            var preset = prefs.Presets.FirstOrDefault(p => p.Id == a.Preset)
+                         ?? PresetCatalog.Defaults().FirstOrDefault(p => p.Id == a.Preset);
+            if (preset is null) { Ui.Error($"Unknown preset '{a.Preset}'."); return 1; }
+            target = preset.TargetFormat;
+            options = PresetCatalog.Apply(options, preset.Overrides);
+        }
+        else target = a.To ?? "pdf";
+
+        var engines = new EngineManager(prefs);
+        var results = RunBatch(files, target, options, prefs, engines);
+
+        // A tool is missing (ffmpeg, Ghostscript, LibreOffice...): offer winget once, then retry.
+        var missing = results.FirstOrDefault(r => r.MissingEngineId is not null);
+        if (missing is not null)
+        {
+            if (!Ui.Ask($"{missing.ErrorMessage}\n\nInstall it now with winget? (takes a minute or two)")) return 1;
+            using var cts = new CancellationTokenSource();
+            var install = Task.Run(() => engines.InstallViaWingetAsync(missing.MissingEngineId!, cts.Token));
+            ProgressForm.Show("DropShift", install, cts, () => ($"Installing {missing.MissingEngineId} with winget…", null), () => !install.IsFaulted, 0);
+            if (install.IsFaulted)
+            {
+                Log.Error("winget install failed", install.Exception);
+                Ui.Error($"winget install failed:\n{install.Exception?.GetBaseException().Message}\n\nLog: {Log.CurrentFile}");
+                return 1;
+            }
+            engines = new EngineManager(prefs); // re-detect
+            results = RunBatch(files, target, options, prefs, engines);
+        }
+
+        var failures = results.Where(r => !r.Success).ToList();
+        if (failures.Count > 0)
+        {
+            Ui.Error(string.Join("\n\n", failures.Select(f => f.ErrorMessage).Take(5)) + $"\n\nLog: {Log.CurrentFile}");
+            return 1;
+        }
+        return 0;
+    }
+
+    private sealed class LatestProgress : IProgress<ConversionProgress>
+    {
+        public volatile ConversionProgress? Value;
+        public void Report(ConversionProgress value) => Value = value;
+    }
+
+    private static IReadOnlyList<ConversionResult> RunBatch(
+        List<string> files, string target, ConversionOptions options, UserPreferences prefs, EngineManager engines)
+    {
+        using var cts = new CancellationTokenSource();
+        var latest = new LatestProgress();
+        var engine = new ConversionEngine(engines);
+        var task = Task.Run(() => engine.ConvertAsync(files, target, options, prefs, latest, cts.Token));
+
+        // Quick jobs finish silently; only slow ones get a window.
+        if (!task.Wait(prefs.ShowProgressAfterMs))
+        {
+            ProgressForm.Show("DropShift", task, cts,
+                () =>
+                {
+                    var p = latest.Value;
+                    if (p is null) return ("Working…", null);
+                    var who = p.FileCount > 1 ? $"[{p.FileIndex}/{p.FileCount}] {p.FileName}" : p.FileName;
+                    return ($"{p.Stage}: {who}", p.Fraction);
+                },
+                () => task.IsCompletedSuccessfully && task.Result.All(r => r.Success),
+                prefs.AutoCloseResultSeconds);
+        }
+        return task.GetAwaiter().GetResult();
+    }
+}
+
+internal sealed record CliArgs(
+    string? To, string? Preset, bool InstallMenu, bool UninstallMenu, string? ClassicMenu, bool Probe, bool Quiet, List<string> Files)
+{
+    public static CliArgs Parse(string[] args)
+    {
+        string? to = null, preset = null, classic = null;
+        bool install = false, uninstall = false, probe = false, quiet = false;
+        var files = new List<string>();
+        for (int i = 0; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--to" when i + 1 < args.Length: to = args[++i]; break;
+                case "--preset" when i + 1 < args.Length: preset = args[++i]; break;
+                case "--classic-menu" when i + 1 < args.Length: classic = args[++i]; break;
+                case "--install-menu": install = true; break;
+                case "--uninstall-menu": uninstall = true; break;
+                case "--probe": probe = true; break;
+                case "--quiet": quiet = true; break;
+                default: if (!args[i].StartsWith("--")) files.Add(args[i]); break;
+            }
+        }
+        return new CliArgs(to, preset, install, uninstall, classic, probe, quiet, files);
+    }
+}
+
+internal static class Ui
+{
+    public static void Info(string text) => MessageBox.Show(text, "DropShift", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    public static void Error(string text) => MessageBox.Show(text, "DropShift", MessageBoxButtons.OK, MessageBoxIcon.Error);
+    public static bool Ask(string text) => MessageBox.Show(text, "DropShift", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
+}
