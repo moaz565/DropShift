@@ -82,7 +82,11 @@ public sealed record UserPreferences
     public OutputLocationMode OutputLocation { get; init; } = OutputLocationMode.SameFolder;
     public string CustomOutputFolder { get; init; } = "";
     public List<QuickPreset> Presets { get; init; } = PresetCatalog.Defaults();
-    public List<string> HiddenTargets { get; init; } = new();   // target ids removed from the right-click menu
+    public List<string> HiddenTargets { get; init; } = new()
+    {
+        "mp3", "wav", "flac", "mp4-compressed", "gif",
+        "pdf-compress", "pdf-pages-png", "pdf-pages-jpg"
+    };   // unverified targets hidden until verified (see docs/CONVERSION_MATRIX.md)
     public int BatchWindowMs { get; init; } = 400;               // how long the first process waits for sibling processes
     public int ShowProgressAfterMs { get; init; } = 600;         // quick jobs never show a window
     public int AutoCloseResultSeconds { get; init; } = 2;        // 0 = close immediately when done

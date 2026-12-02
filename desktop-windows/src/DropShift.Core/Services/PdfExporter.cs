@@ -205,7 +205,7 @@ public sealed class PdfExporter
 
     /// <summary>dir="auto" per block so right-to-left (Arabic/Hebrew) paragraphs align correctly next to English ones.</summary>
     internal static string AutoDir(string html) =>
-        Regex.Replace(html, @"<(p|li|h[1-6]|td|th|blockquote|pre)(?=[\s>])", "<$1 dir=\"auto\"");
+        Regex.Replace(html, @"<(p|li|h[1-6]|td|th|blockquote|pre)(?=[\s>])(?![^>]*\bdir=)", "<$1 dir=\"auto\"");
 
     private static void TryDelete(string path) { try { if (File.Exists(path)) File.Delete(path); } catch { } }
 }

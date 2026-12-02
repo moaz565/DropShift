@@ -46,7 +46,7 @@ public static class ContextMenuRegistrar
             if (category == FileCategory.Pdf && !prefs.HiddenTargets.Contains("pdf-merge"))
                 AddVerb(parent, $"{n++:00}_pdf-merge", "Merge selected PDFs", $"\"{cli}\" --to pdf-merge \"%1\"", prefs);
 
-            foreach (var p in prefs.Presets.Where(p => p.EnabledInMenu && p.Categories.Contains(category)))
+            foreach (var p in prefs.Presets.Where(p => p.EnabledInMenu && !prefs.HiddenTargets.Contains(p.TargetFormat) && p.Categories.Contains(category)))
                 AddVerb(parent, $"{n++:00}_{p.Id}", p.Label, $"\"{cli}\" --preset {p.Id} \"%1\"", prefs);
         }
         NotifyShell();

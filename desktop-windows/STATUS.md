@@ -1,6 +1,39 @@
-# STATUS (after M0 — green build)
+# STATUS (after M1 — CLI conversions)
 
 Windows: 10.0.26300 (Windows 11)   .NET SDK: 8.0.428   Date: 2026-12-02
+
+## M1 — CLI conversions and verification
+
+**Handoff vs repo:** Added `tests/DropShift.Core.Tests` (57 xUnit tests), `tests/DropShift.FixtureGen` + `tests/fixtures/generate.ps1` + `tests/fixtures/README.md`, `tests/e2e/run-cli-tests.ps1`, and `docs/CONVERSION_MATRIX.md`.
+
+**Built:**
+- `dotnet build DropShift.sln -c Release --no-restore` → Build succeeded. 0 Warning(s) 0 Error(s).
+- `dotnet test -c Release --no-build` → Passed! 57/57 tests in `DropShift.Core.Tests`.
+
+**Ran:**
+- `powershell -ExecutionPolicy Bypass -File tests\e2e\run-cli-tests.ps1` → Total: 37, Failed: 0 (all 37 passed; missing-engine routes for ffmpeg/Ghostscript/LibreOffice showed the winget Yes/No prompt and declined cleanly).
+- `tests/e2e/run-cli-tests.ps1` also verified: `DropShift.Cli.exe` exits cleanly with no leftover `DropShift.Cli` processes or `*.part-*` files; conflict policies (`Rename`, `Overwrite`, `Skip`) preserve existing/input files; 20 concurrent single-path CLI launches (`BatchCollector`) produced 20 outputs with 0 drops/duplicates; special filenames (spaces, `&`, `()`, `[]`, `'`, Arabic, 120-char stem) and same-basename files in different folders succeeded.
+
+**Fixes applied in M1:**
+1. `PdfExporter.AutoDir`: avoided double-adding `dir="auto"` if an element already has `dir=`.
+2. `UserPreferences.HiddenTargets`: defaulted to the 8 unverified targets (`mp3`, `wav`, `flac`, `mp4-compressed`, `gif`, `pdf-compress`, `pdf-pages-png`, `pdf-pages-jpg`) until their engines are installed and verified in M4.
+3. `ContextMenuRegistrar`: also skips presets whose `TargetFormat` is in `HiddenTargets`.
+4. `tests/e2e/run-cli-tests.ps1`: checked `IsWindowVisible` in `FindDialog` and sent `WM_CLOSE` alongside `IDOK` so OK-only failure dialogs dismiss reliably in headless test runs.
+
+**Works:**
+- Images (`png`, `jpg`, `webp`, `ico`, EXIF upright, images → A4 `pdf`), `md`/`txt`/`html`/`docx` → `pdf` (via Edge headless / Mammoth), `docx` → `md`/`html`, `pdf-merge` (including real Edge-printed PDF), `pdf-split`, `pdf-rotate`, `pdf-extract`.
+
+**Broken / not verified (deferred to M4 — engines not installed on this PC):**
+- `mp3`, `wav`, `flac`, `mp4-compressed`, `gif`, >1-minute ffmpeg job + Cancel (needs `ffmpeg`).
+- `pdf-compress` smaller-output check, `pdf-pages-png`, `pdf-pages-jpg` (needs `Ghostscript`).
+- `ppt`/`pptx`/`xls`/`xlsx`/`doc`/`rtf`/`odt` → `pdf` (needs `LibreOffice` or `MS Office`).
+- Real Explorer menu placement & multi-select (`E1`, `E2`) → M2/M3.
+
+**Decisions changed:** None.
+
+**Proposals (out of scope):** Chrome extension "Download as…" via Native Messaging (parked for after M7).
+
+---
 
 ## M0 — Green build
 

@@ -1,5 +1,7 @@
 bin/
 obj/
+tests/fixtures/output/
+tests/e2e/out/
 .vs/
 *.user
 *.zip
