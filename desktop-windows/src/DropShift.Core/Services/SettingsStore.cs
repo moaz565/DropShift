@@ -19,7 +19,13 @@ public static class SettingsStore
         {
             if (!File.Exists(AppPaths.SettingsFile)) return new UserPreferences();
             var json = File.ReadAllText(AppPaths.SettingsFile);
-            return JsonSerializer.Deserialize<UserPreferences>(json, Json) ?? new UserPreferences();
+            var prefs = JsonSerializer.Deserialize<UserPreferences>(json, Json) ?? new UserPreferences();
+            return prefs with
+            {
+                LastOptionsByTarget = prefs.LastOptionsByTarget is null
+                    ? new Dictionary<string, ConversionOptions>(StringComparer.OrdinalIgnoreCase)
+                    : new Dictionary<string, ConversionOptions>(prefs.LastOptionsByTarget, StringComparer.OrdinalIgnoreCase)
+            };
         }
         catch (Exception ex)
         {

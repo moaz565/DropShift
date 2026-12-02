@@ -36,6 +36,7 @@ DropShift finds ffmpeg, mutool and LibreOffice and asks before installing them w
 | Ghostscript | Compress PDF (optional) | install it yourself from ghostscript.com. DropShift only detects it. Re-run `DropShift.Cli.exe --install-menu` afterwards so the menu entry appears. |
 
 Check what DropShift can see: `%LOCALAPPDATA%\DropShift\DropShift.Cli.exe --probe`.
+Open the Drop Window (drag-and-drop / paste files across folders and mixed types): `%LOCALAPPDATA%\DropShift\DropShift.App.exe --drop` (or click **Open Drop Window** in Settings).
 
 ## Where things live
 - Program: `%LOCALAPPDATA%\DropShift`
@@ -44,9 +45,10 @@ Check what DropShift can see: `%LOCALAPPDATA%\DropShift\DropShift.Cli.exe --prob
 - Routes that are not verified yet are hidden from the menu via `HiddenTargets` in the settings. The per-route status is in `docs/CONVERSION_MATRIX.md`.
 
 ## Known limits
-- Selecting many files: the menu uses `MultiSelectModel=Player`. Mixed file types in one selection do not share one extension key, so the menu does not show for a mixed selection.
+- Selecting many files: the menu uses `MultiSelectModel=Player`. Mixed selections within the same perceived type (e.g. `.png` + `.jpg` via `image`, or mixed audio/video) keep the right-click menu; cross-category selections (e.g. `.png` + `.pdf`) can be converted together in the Drop Window (`DropShift.App.exe --drop`).
 - Office documents other than DOCX need LibreOffice or MS Office. DOCX can still convert through Mammoth with basic layout only.
 - `pdf-compress` is omitted from `HiddenTargets` and appears in the menu only when Ghostscript is detected. All other routes are verified and enabled; see `docs/CONVERSION_MATRIX.md`.
+- Logs in `%LOCALAPPDATA%\DropShift\logs` are automatically cleaned up on write (keeps up to 14 days / 20 files).
 
 ## Tests
 ```powershell

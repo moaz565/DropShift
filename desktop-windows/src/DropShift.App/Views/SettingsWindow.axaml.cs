@@ -78,6 +78,11 @@ public partial class SettingsWindow : Window
         catch (Exception ex) { Log.Error("save settings", ex); StatusText.Text = ex.Message; }
     }
 
+    private void OnOpenDropClick(object? sender, RoutedEventArgs e)
+    {
+        new DropWindow().Show();
+    }
+
     private void OnRemoveClick(object? sender, RoutedEventArgs e)
     {
         try { ContextMenuRegistrar.Remove(); StatusText.Text = "Right-click menu removed."; }

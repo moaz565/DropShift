@@ -14,9 +14,12 @@ public sealed class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            desktop.MainWindow = StartupState.Mode == "options"
-                ? (Window)new OptionsWindow(StartupState.Files.ToArray())
-                : new SettingsWindow();
+            desktop.MainWindow = StartupState.Mode switch
+            {
+                "options" => new OptionsWindow(StartupState.Files.ToArray()),
+                "drop" => new DropWindow(),
+                _ => new SettingsWindow()
+            };
         }
         base.OnFrameworkInitializationCompleted();
     }

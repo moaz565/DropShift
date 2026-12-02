@@ -151,7 +151,8 @@ internal static class Program
                     return ($"{p.Stage}: {who}", p.Fraction);
                 },
                 () => task.IsCompletedSuccessfully && task.Result.All(r => r.Success),
-                prefs.AutoCloseResultSeconds);
+                prefs.AutoCloseResultSeconds,
+                () => task.IsCompletedSuccessfully ? task.Result.FirstOrDefault(r => r.Success && !string.IsNullOrEmpty(r.OutputPath))?.OutputPath : null);
         }
         return task.GetAwaiter().GetResult();
     }

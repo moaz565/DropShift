@@ -29,6 +29,7 @@
 
       <StackPanel Orientation="Horizontal" Spacing="8">
         <Button Content="Save &amp; update right-click menu" Classes="accent" Click="OnSaveClick"/>
+        <Button Content="Open Drop Window" Click="OnOpenDropClick"/>
         <Button Content="Remove right-click menu" Click="OnRemoveClick"/>
         <Button Content="Restart Explorer" Click="OnRestartExplorerClick"/>
       </StackPanel>

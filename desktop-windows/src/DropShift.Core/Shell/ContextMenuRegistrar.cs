@@ -25,6 +25,14 @@ public static class ContextMenuRegistrar
 {
     private const string Verb = "DropShift";
     private static string ExtKey(string ext) => $@"Software\Classes\SystemFileAssociations\.{ext}\shell\{Verb}";
+    private static string PerceivedKey(string perceivedType) => $@"Software\Classes\SystemFileAssociations\{perceivedType}\shell\{Verb}";
+
+    private static readonly (string PerceivedType, string ProbeName, FileCategory Category)[] PerceivedTypes =
+    {
+        ("image", "x.png", FileCategory.Image),
+        ("audio", "x.mp3", FileCategory.Audio),
+        ("video", "x.mp4", FileCategory.Video),
+    };
 
     private static readonly string[] LegacyKeyTrees =
     {
@@ -94,6 +102,8 @@ public static class ContextMenuRegistrar
         var trees = new List<string>();
         foreach (var ext in FormatRouter.KnownExtensions)
             trees.Add(ExtKey(ext));
+        foreach (var (perceived, _, _) in PerceivedTypes)
+            trees.Add(PerceivedKey(perceived));
         trees.AddRange(LegacyKeyTrees);
 
         var values = LegacyOpenWithExtensions
@@ -114,12 +124,8 @@ public static class ContextMenuRegistrar
         bool IsTargetHidden(string targetId) =>
             prefs.HiddenTargets.Contains(targetId) || (targetId == "pdf-compress" && !gsAvailable);
 
-        foreach (var ext in FormatRouter.KnownExtensions)
+        void AddMenuTree(string parentKey, string probe, FileCategory category, bool excludeSameFormat)
         {
-            var probe = "x." + ext;
-            var category = FormatRouter.DetectCategory(probe);
-            var parentKey = ExtKey(ext);
-
             var parentValues = new List<RegistryValueEntry>
             {
                 new("MUIVerb", "Convert with DropShift"),
@@ -132,7 +138,7 @@ public static class ContextMenuRegistrar
             int n = 0;
             AddVerbPlan(keys, parentKey, $"{n++:00}_options", "Convert with options…", $"\"{app}\" --options \"%1\"", isPlayer);
 
-            foreach (var t in FormatRouter.GetValidTargets(new[] { probe }, excludeSameFormat: true))
+            foreach (var t in FormatRouter.GetValidTargets(new[] { probe }, excludeSameFormat))
             {
                 if (t.OptionsOnly || IsTargetHidden(t.Id)) continue;
                 AddVerbPlan(keys, parentKey, $"{n++:00}_{t.Id}", t.Label, $"\"{cli}\" --to {t.Id} \"%1\"", isPlayer);
@@ -144,6 +150,16 @@ public static class ContextMenuRegistrar
             foreach (var p in prefs.Presets.Where(p => p.EnabledInMenu && !IsTargetHidden(p.TargetFormat) && p.Categories.Contains(category)))
                 AddVerbPlan(keys, parentKey, $"{n++:00}_{p.Id}", p.Label, $"\"{cli}\" --preset {p.Id} \"%1\"", isPlayer);
         }
+
+        foreach (var ext in FormatRouter.KnownExtensions)
+        {
+            var probe = "x." + ext;
+            AddMenuTree(ExtKey(ext), probe, FormatRouter.DetectCategory(probe), excludeSameFormat: true);
+        }
+
+        // Perceived-type keys so mixed-extension selections (e.g. .png + .jpg) keep the right-click menu.
+        foreach (var (perceived, probe, category) in PerceivedTypes)
+            AddMenuTree(PerceivedKey(perceived), probe, category, excludeSameFormat: false);
 
         return keys;
     }

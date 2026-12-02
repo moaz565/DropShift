@@ -76,4 +76,21 @@ public class ContextMenuRegistrarTests
         Assert.Contains("CREATE KEY       HKCU\\Software\\Classes\\SystemFileAssociations\\.pdf\\shell\\DropShift", text);
         Assert.Contains("Summary:", text);
     }
+
+    [Fact]
+    public void BuildDryRunPlan_IncludesPerceivedTypeKeysForMixedSelections()
+    {
+        var plan = ContextMenuRegistrar.BuildDryRunPlan(new UserPreferences());
+
+        foreach (var perceived in new[] { "image", "audio", "video" })
+        {
+            var key = $@"Software\Classes\SystemFileAssociations\{perceived}\shell\DropShift";
+            Assert.Contains(key, plan.DeleteKeyTrees);
+            Assert.Contains(plan.CreateKeys, k => k.SubKeyPath == key);
+        }
+
+        // Mixed image selection (.png + .jpg) must offer both png and jpg targets
+        Assert.Contains(plan.CreateKeys, k => k.SubKeyPath.StartsWith(@"Software\Classes\SystemFileAssociations\image\shell\DropShift\shell\") && k.SubKeyPath.EndsWith("_png"));
+        Assert.Contains(plan.CreateKeys, k => k.SubKeyPath.StartsWith(@"Software\Classes\SystemFileAssociations\image\shell\DropShift\shell\") && k.SubKeyPath.EndsWith("_jpg"));
+    }
 }

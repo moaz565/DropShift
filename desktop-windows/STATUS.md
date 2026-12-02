@@ -1,3 +1,22 @@
+# STATUS (post-M7 — Drop Window, Show in folder, per-target options, log cleanup, mixed-type menu)
+
+Windows: 10.0.26300 (Windows 11)   .NET SDK: 8.0.428   Date: 2026-12-02
+
+## Post-M7 — New features & mixed-selection fix
+
+**Built & Tested:**
+- `dotnet build desktop-windows/DropShift.sln -c Release` → Build succeeded. 0 Warning(s) 0 Error(s).
+- `dotnet test desktop-windows/DropShift.sln -c Release --no-build` → Passed! **74/74** tests in `DropShift.Core.Tests` (incl. `ContextMenuRegistrarTests` perceived-type tests and `LogAndSettingsTests`).
+
+**Implemented & Verified:**
+1. **Mixed-selection Explorer menu (`ContextMenuRegistrar`):** Added `HKCU\Software\Classes\SystemFileAssociations\{image,audio,video}\shell\DropShift` (with `MultiSelectModel=Player` and cleanup in `BuildRemovePlan`). Verified `IMG_PERCEIVED=True`, `AUD_PERCEIVED=True`, `VID_PERCEIVED=True` after `install.ps1`.
+2. **Drop Window (`DropWindow.axaml/.cs`, `DropShift.App.exe --drop`, and "Open Drop Window" in `SettingsWindow`):** Supports drag-and-drop, **Add files…**, `Ctrl+V` paste, per-file remove/clear, dynamic common targets across mixed types/folders, per-target options, custom output folder, progress/Cancel, and **Show in folder**. Verified `DropShift.App.exe --drop` launches and closes cleanly (`0` leftover processes). *(Note: interactive mouse drag-and-drop from Explorer is not automated in headless CLI tests.)*
+3. **"Show in folder" on slow CLI jobs (`ProgressForm.cs`, `Program.cs`):** Added **Show in folder** button on completion (`explorer.exe /select,"<output>"`).
+4. **Remember last options per target (`UserPreferences.LastOptionsByTarget`, `SettingsStore.cs`, `OptionsWindow.axaml.cs`, `DropWindow.axaml.cs`):** Saves and restores per-target options case-insensitively (verified via unit test).
+5. **Log cleanup (`Log.CleanupOldLogs`):** Automatically prunes `dropshift-*.log` older than 14 days or beyond 20 files on first log write (verified via unit test).
+
+---
+
 # STATUS (post-M7 — uninstall default verified)
 
 Windows: 10.0.26300 (Windows 11)   .NET SDK: 8.0.428   Date: 2026-12-02

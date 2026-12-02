@@ -1,0 +1,102 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="DropShift.Desktop.Views.DropWindow"
+        Title="DropShift — Drop files to convert" Width="580" Height="640" MinWidth="500" MinHeight="520"
+        WindowStartupLocation="CenterScreen"
+        DragDrop.AllowDrop="True">
+  <Grid RowDefinitions="Auto,*,Auto" Margin="20">
+
+    <!-- Drop zone & actions -->
+    <Border Grid.Row="0" BorderThickness="2" CornerRadius="8" Padding="14" Margin="0,0,0,12"
+            BorderBrush="#6688AA" Background="#106688AA">
+      <StackPanel Spacing="8">
+        <TextBlock Text="Drop files here from any folder, or paste with Ctrl+V" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8">
+          <Button Content="Add files…" Click="OnAddFilesClick"/>
+          <Button Content="Paste (Ctrl+V)" Click="OnPasteClick"/>
+          <Button x:Name="ClearButton" Content="Clear list" Click="OnClearClick" IsEnabled="False"/>
+        </StackPanel>
+      </StackPanel>
+    </Border>
+
+    <!-- File list -->
+    <Border Grid.Row="1" BorderThickness="1" BorderBrush="#44888888" CornerRadius="6" Padding="8" Margin="0,0,0,12">
+      <ScrollViewer>
+        <StackPanel x:Name="FileListPanel" Spacing="4">
+          <TextBlock x:Name="EmptyHint" Text="No files added yet." Opacity="0.6" HorizontalAlignment="Center" Margin="0,24"/>
+        </StackPanel>
+      </ScrollViewer>
+    </Border>
+
+    <!-- Options & Convert -->
+    <StackPanel Grid.Row="2" Spacing="10">
+      <Grid ColumnDefinitions="*,*">
+        <StackPanel Grid.Column="0" Spacing="4" Margin="0,0,6,0">
+          <TextBlock Text="Convert to"/>
+          <ComboBox x:Name="FormatCombo" HorizontalAlignment="Stretch"/>
+        </StackPanel>
+        <StackPanel Grid.Column="1" Spacing="4" Margin="6,0,0,0">
+          <TextBlock Text="If output exists"/>
+          <ComboBox x:Name="ConflictCombo" HorizontalAlignment="Stretch"/>
+        </StackPanel>
+      </Grid>
+
+      <StackPanel x:Name="AudioPanel" Spacing="4" IsVisible="False">
+        <TextBlock Text="MP3 bitrate (kbps)"/>
+        <ComboBox x:Name="BitrateCombo" HorizontalAlignment="Stretch"/>
+      </StackPanel>
+
+      <StackPanel x:Name="VideoPanel" Spacing="4" IsVisible="False">
+        <TextBlock x:Name="CrfLabel" Text="Quality (CRF)"/>
+        <Slider x:Name="CrfSlider" Minimum="16" Maximum="34" Value="24" TickFrequency="1" IsSnapToTickEnabled="True"/>
+        <TextBlock Text="Max width in pixels (0 = keep original)"/>
+        <NumericUpDown x:Name="MaxWidthBox" Minimum="0" Maximum="7680" Increment="160" Value="1280"/>
+      </StackPanel>
+
+      <StackPanel x:Name="ImagePanel" Spacing="4" IsVisible="False">
+        <StackPanel x:Name="ImageQualityRow" Spacing="4">
+          <TextBlock x:Name="QualityLabel" Text="Quality"/>
+          <Slider x:Name="QualitySlider" Minimum="10" Maximum="100" Value="85"/>
+        </StackPanel>
+        <TextBlock x:Name="ScaleLabel" Text="Size"/>
+        <Slider x:Name="ScaleSlider" Minimum="10" Maximum="100" Value="100"/>
+      </StackPanel>
+
+      <StackPanel x:Name="PdfCompressRow" Spacing="4" IsVisible="False">
+        <TextBlock Text="PDF compression"/>
+        <ComboBox x:Name="PdfCompressCombo" HorizontalAlignment="Stretch"/>
+      </StackPanel>
+      <StackPanel x:Name="PdfDpiRow" Spacing="4" IsVisible="False">
+        <TextBlock Text="Page image resolution (DPI)"/>
+        <NumericUpDown x:Name="DpiBox" Minimum="72" Maximum="600" Increment="50" Value="150"/>
+      </StackPanel>
+      <StackPanel x:Name="PageRangeRow" Spacing="4" IsVisible="False">
+        <TextBlock Text="Pages to extract (e.g. 1-3,7)"/>
+        <TextBox x:Name="PageRangeBox"/>
+      </StackPanel>
+      <StackPanel x:Name="WatermarkRow" Spacing="4" IsVisible="False">
+        <TextBlock Text="Watermark text"/>
+        <TextBox x:Name="WatermarkBox"/>
+      </StackPanel>
+
+      <StackPanel Spacing="4">
+        <TextBlock Text="Where converted files go"/>
+        <ComboBox x:Name="OutputCombo" HorizontalAlignment="Stretch"/>
+        <Grid x:Name="CustomFolderRow" ColumnDefinitions="*,Auto" IsVisible="False">
+          <TextBox x:Name="CustomFolderBox" Watermark="Custom output folder"/>
+          <Button Grid.Column="1" Content="Browse…" Click="OnBrowseOutputClick" Margin="8,0,0,0"/>
+        </Grid>
+      </StackPanel>
+
+      <TextBlock x:Name="StatusText" TextWrapping="Wrap"/>
+      <ProgressBar x:Name="Bar" Minimum="0" Maximum="100" IsVisible="False"/>
+
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+        <Button x:Name="ShowInFolderButton" Content="Show in folder" IsVisible="False" Click="OnShowInFolderClick"/>
+        <Button x:Name="InstallButton" Content="Install with winget" IsVisible="False" Click="OnInstallClick"/>
+        <Button x:Name="CancelButton" Content="Close" Click="OnCancelOrCloseClick"/>
+        <Button x:Name="ConvertButton" Content="Convert" Classes="accent" IsEnabled="False" Click="OnConvertClick"/>
+      </StackPanel>
+    </StackPanel>
+  </Grid>
+</Window>

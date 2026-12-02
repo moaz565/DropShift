@@ -39,30 +39,46 @@ public partial class OptionsWindow : Window
         FormatCombo.ItemsSource = _targets.Select(t => t.Label).ToList();
 
         BitrateCombo.ItemsSource = new[] { "128", "192", "256", "320" };
-        BitrateCombo.SelectedItem = _prefs.Defaults.AudioBitrateKbps.ToString();
-        if (BitrateCombo.SelectedIndex < 0) BitrateCombo.SelectedIndex = 1;
-
         PdfCompressCombo.ItemsSource = new[] { "screen", "ebook", "printer" };
-        PdfCompressCombo.SelectedItem = _prefs.Defaults.PdfCompression;
-        if (PdfCompressCombo.SelectedIndex < 0) PdfCompressCombo.SelectedIndex = 1;
-
         ConflictCombo.ItemsSource = new[] { "Rename (name (1).ext)", "Overwrite", "Skip" };
-        ConflictCombo.SelectedIndex = (int)_prefs.Defaults.ConflictPolicy;
-
-        CrfSlider.Value = _prefs.Defaults.VideoCrf;
-        MaxWidthBox.Value = _prefs.Defaults.VideoMaxWidth ?? 0;
-        QualitySlider.Value = _prefs.Defaults.ImageQuality;
-        ScaleSlider.Value = _prefs.Defaults.ImageScalePercent;
-        DpiBox.Value = _prefs.Defaults.PdfDpi;
+        ApplyOptionsToControls(_prefs.Defaults);
 
         QualitySlider.PropertyChanged += (_, _) => RefreshLabels();
         ScaleSlider.PropertyChanged += (_, _) => RefreshLabels();
         CrfSlider.PropertyChanged += (_, _) => RefreshLabels();
-        FormatCombo.SelectionChanged += (_, _) => UpdatePanels();
+        FormatCombo.SelectionChanged += (_, _) => OnTargetChanged();
 
         if (_targets.Count > 0) FormatCombo.SelectedIndex = 0;
         else StatusText.Text = "No conversions are available for this selection.";
+        OnTargetChanged();
+    }
+
+    private void ApplyOptionsToControls(ConversionOptions o)
+    {
+        BitrateCombo.SelectedItem = o.AudioBitrateKbps.ToString();
+        if (BitrateCombo.SelectedIndex < 0) BitrateCombo.SelectedIndex = 1;
+
+        PdfCompressCombo.SelectedItem = o.PdfCompression;
+        if (PdfCompressCombo.SelectedIndex < 0) PdfCompressCombo.SelectedIndex = 1;
+
+        ConflictCombo.SelectedIndex = (int)o.ConflictPolicy;
+        CrfSlider.Value = o.VideoCrf;
+        MaxWidthBox.Value = o.VideoMaxWidth ?? 0;
+        QualitySlider.Value = o.ImageQuality;
+        ScaleSlider.Value = o.ImageScalePercent;
+        DpiBox.Value = o.PdfDpi;
+        PageRangeBox.Text = o.PageRange;
+        WatermarkBox.Text = o.WatermarkText;
         RefreshLabels();
+    }
+
+    private void OnTargetChanged()
+    {
+        var id = CurrentTarget;
+        if (!string.IsNullOrEmpty(id) && _prefs.LastOptionsByTarget.TryGetValue(id, out var saved))
+            ApplyOptionsToControls(saved);
+        else
+            ApplyOptionsToControls(_prefs.Defaults);
         UpdatePanels();
     }
 
@@ -134,11 +150,18 @@ public partial class OptionsWindow : Window
         if (string.IsNullOrEmpty(target) || _files.Length == 0) { Close(); return; }
 
         var options = BuildOptions();
-        if (RememberCheck.IsChecked == true)
+        var updatedMap = new Dictionary<string, ConversionOptions>(_prefs.LastOptionsByTarget, StringComparer.OrdinalIgnoreCase)
         {
-            _prefs = _prefs with { Defaults = options with { PageRange = "", WatermarkText = "", OutputSuffix = "" } };
-            try { SettingsStore.Save(_prefs); } catch (Exception ex) { Log.Error("save defaults", ex); }
-        }
+            [target] = options with { OutputSuffix = "" }
+        };
+        _prefs = _prefs with
+        {
+            LastOptionsByTarget = updatedMap,
+            Defaults = RememberCheck.IsChecked == true
+                ? options with { PageRange = "", WatermarkText = "", OutputSuffix = "" }
+                : _prefs.Defaults
+        };
+        try { SettingsStore.Save(_prefs); } catch (Exception ex) { Log.Error("save options", ex); }
 
         SetBusy(true);
         _cts = new CancellationTokenSource();

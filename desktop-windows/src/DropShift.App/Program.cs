@@ -21,7 +21,11 @@ internal static class Program
     public static int Main(string[] args)
     {
         var files = args.Where(a => !a.StartsWith("--")).Select(Path.GetFullPath).ToList();
-        if (args.Contains("--options") && files.Count > 0)
+        if (args.Contains("--drop"))
+        {
+            StartupState.Mode = "drop";
+        }
+        else if (args.Contains("--options") && files.Count > 0)
         {
             var prefs = SettingsStore.Load();
             if (prefs.BatchWindowMs > 0 &&
