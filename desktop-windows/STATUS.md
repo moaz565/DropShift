@@ -14,7 +14,8 @@ Windows: 10.0.26300 (Windows 11)   .NET SDK: 8.0.428   Date: 2026-12-02
 **Built & Tested:**
 - `dotnet build desktop-windows/DropShift.sln -c Release` → Build succeeded. 0 Warning(s) 0 Error(s).
 - `dotnet test desktop-windows/DropShift.sln -c Release --no-build` → Passed! **74/74** tests in `DropShift.Core.Tests`.
-- `install.ps1` → `DropShift.Cli.exe` published (`ExtractAssociatedIcon` = `32x32`); `DropShift.App.exe` publish blocked because an existing `DropShift.App.exe` window is open on the user's desktop (`LEFTOVER=1`). Needs user to close `DropShift.App.exe` and re-run `install.ps1` (and optionally restart Explorer to clear Windows icon cache).
+- `install.ps1` → published both `DropShift.Cli.exe` (`ExtractAssociatedIcon` = `32x32`) and `DropShift.App.exe` (`ExtractAssociatedIcon` = `32x32`) to `%LOCALAPPDATA%\DropShift\`.
+- Verified `SettingsWindow`, `DropWindow` (`--drop`), and `OptionsWindow` (`--options`) all open and close cleanly (`LEFTOVER=0`), and restarted `explorer.exe` (`EXPLORER_ALIVE=True`) to refresh the Windows icon cache.
 
 ---
 
