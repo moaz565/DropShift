@@ -1,3 +1,50 @@
+# STATUS (after M2+M3 — Right-click menu + Multi-select)
+
+Windows: 10.0.26300 (Windows 11)   .NET SDK: 8.0.428   Date: 2026-12-02
+
+## M2+M3 — Right-click menu registration & multi-select
+
+**Handoff vs repo:** Implemented known delta #2 (`--install-menu --dry-run` in `ContextMenuRegistrar.cs` and `Program.cs`), added 4 unit tests in `tests/DropShift.Core.Tests/ContextMenuRegistrarTests.cs` (61 tests total), and installed to `%LOCALAPPDATA%\DropShift`.
+
+**Built:**
+- `dotnet build desktop-windows/DropShift.sln -c Release` → Build succeeded. 0 Warning(s) 0 Error(s).
+- `dotnet test desktop-windows/DropShift.sln -c Release` → Passed! 61/61 tests in `DropShift.Core.Tests`.
+- `powershell -ExecutionPolicy Bypass -File desktop-windows/windows/install.ps1` → Published `DropShift.Cli.exe` and `DropShift.App.exe` to `%LOCALAPPDATA%\DropShift\` and registered 38 extensions in `HKCU`.
+
+**Ran:**
+- `DropShift.Cli.exe --install-menu --dry-run` → exited 0; printed 38 extensions, 43 key trees to delete (38 `SystemFileAssociations` + 5 legacy trees), 4 legacy `OpenWithProgids` values to delete, 266 keys to create, 494 values to create (0 registry writes).
+- `install.ps1` + HKCU registry verification → all 38 `HKCU\Software\Classes\SystemFileAssociations\.<ext>\shell\DropShift` keys present with `MUIVerb="Convert with DropShift"`, `SubCommands=""`, `Icon`, `MultiSelectModel="Player"` on parent and every child verb; legacy `HKCU\Software\Classes\*\shell\DropShift` absent.
+- E1 & E4 stress test via `%LOCALAPPDATA%\DropShift\DropShift.Cli.exe`:
+  - `1` `.jpg` → `png`: 1 launch, 924 ms, 1 output, 0 leftover PIDs/pipes/`*.part-*`/`dropshift-*`.
+  - `2` `.jpg` → `png`: 2 launches, 608 ms, 2 outputs, 0 leftovers.
+  - `15` `.jpg` → `png`: 15 launches, 768 ms, 15 outputs, 0 leftovers.
+  - `20` `.jpg` → `png`: 20 launches, 821 ms, 20 outputs, 0 leftovers.
+  - `50` `.jpg` → `png`: 50 launches, 1260 ms, 50 outputs, 0 leftovers.
+  - `100` `.jpg` → `png`: 100 simultaneous launches, 2017 ms, 100 outputs (0 dropped, 0 duplicated), 0 leftovers.
+  - `3` PDFs (`doc10.pdf`, `doc2.pdf`, `doc1.pdf` launched in reverse order) → `pdf-merge`: 1 output (`doc1-merged.pdf`), 0 leftover PIDs.
+  - Single-invocation multi-path (`--to png m1.jpg m2.jpg m3.jpg`): exit 0, 1024 ms, 3 outputs.
+
+**Experiments:**
+- **E1 (Multi-select):** `BatchCollector` (`BatchWindowMs = 400`, 50 ms retry loop, 5000 ms join / 6000 ms maxTotal) handled 1..100 simultaneous single-path launches with 0 dropped and 0 duplicated files. Per Windows shell rules, `MultiSelectModel=Document` hides static verbs above 15 items; `MultiSelectModel=Player` (set on parent + all child verbs) allows up to 100 items. Mixed-extension selections (e.g. `.png` + `.jpg`) do not share a single `SystemFileAssociations\.<ext>` key in Explorer.
+- **E2 (Menu placement):** Registry structure verified in `HKCU\Software\Classes\SystemFileAssociations\.<ext>\shell\DropShift` (Windows 11 shows under "Show more options" unless `-ClassicMenu` is used). Interactive Explorer UI click verification is in the manual checklist below.
+- **E4 (Nothing left behind):** Verified by launched PIDs, `\\.\pipe\*DropShift*`, `*.part-*`, and `%TEMP%\dropshift-*` across all E1 runs — 0 leftovers.
+
+**Decisions changed:**
+- **Known delta #6:** Keep `BatchCollector` always (do not skip when `files.Count > 1`). E1 shows `%1` command-line verbs launch 1 process per file, and keeping `BatchCollector` handles both multi-process Explorer launches and single-invocation multi-path calls safely. No tuning of `BatchWindowMs` or pipe retries needed.
+
+**Works:** `--install-menu --dry-run`, `install.ps1`, 38-extension HKCU cascading verb registration with `MultiSelectModel=Player`, 1..100 concurrent `BatchCollector` conversions, natural-order `pdf-merge`, E4 clean exit.
+
+**Broken / not verified:** Interactive Windows Explorer right-click UI (user manual check below); mixed-extension Explorer menu visibility (`.png` + `.jpg` — `SystemFileAssociations\image` perceived-type fallback not yet added/needed unless desired).
+
+**Manual test checklist (for user's PC):**
+1. Copy 20 `.jpg` files (e.g. from `desktop-windows\tests\fixtures\output\img\photo.jpg`) into a test folder. Select all 20 → Right-click → **Show more options** → **Convert with DropShift** → **PNG image**. Expected: 20 `.png` files appear, no console window flashes, and Task Manager shows 0 `DropShift*` processes afterwards.
+2. Copy `simple-3pages.pdf` as `doc1.pdf`, `doc2.pdf`, `doc10.pdf`. Select all 3 → Right-click → **Show more options** → **Convert with DropShift** → **Merge selected PDFs**. Expected: 1 merged PDF (`doc1-merged.pdf`) with pages in `doc1` → `doc2` → `doc10` order.
+3. Right-click 1 `.png` + 1 `.jpg` together → **Show more options** (confirm whether **Convert with DropShift** is hidden on mixed extensions as expected with per-extension `SystemFileAssociations`).
+
+**Proposals (out of scope):** Add `SystemFileAssociations\image` perceived-type registration if mixed-extension image selection (`.png` + `.jpg`) is desired in Explorer.
+
+---
+
 # STATUS (after M1 — CLI conversions)
 
 Windows: 10.0.26300 (Windows 11)   .NET SDK: 8.0.428   Date: 2026-12-02

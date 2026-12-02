@@ -10,7 +10,7 @@ namespace DropShift.Cli;
 ///
 ///   DropShift.Cli.exe --to <targetId> <files...>
 ///   DropShift.Cli.exe --preset <presetId> <files...>
-///   DropShift.Cli.exe --install-menu | --uninstall-menu | --classic-menu on|off | --probe   [--quiet]
+///   DropShift.Cli.exe --install-menu [--dry-run] | --uninstall-menu | --classic-menu on|off | --probe   [--quiet]
 /// </summary>
 internal static class Program
 {
@@ -37,6 +37,12 @@ internal static class Program
         // ---- maintenance commands (used by install.ps1 and the settings app) ----
         if (a.InstallMenu)
         {
+            if (a.DryRun)
+            {
+                AttachParentConsoleIfNeeded();
+                Console.Write(ContextMenuRegistrar.FormatDryRun(SettingsStore.Load()));
+                return 0;
+            }
             SettingsStore.EnsureExists();
             ContextMenuRegistrar.Apply(SettingsStore.Load());
             if (!a.Quiet) Ui.Info("Right-click menu registered.");
@@ -150,15 +156,23 @@ internal static class Program
         }
         return task.GetAwaiter().GetResult();
     }
+    private static void AttachParentConsoleIfNeeded()
+    {
+        if (!Console.IsOutputRedirected)
+            AttachConsole(-1);
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern bool AttachConsole(int dwProcessId);
 }
 
 internal sealed record CliArgs(
-    string? To, string? Preset, bool InstallMenu, bool UninstallMenu, string? ClassicMenu, bool Probe, bool Quiet, List<string> Files)
+    string? To, string? Preset, bool InstallMenu, bool UninstallMenu, bool DryRun, string? ClassicMenu, bool Probe, bool Quiet, List<string> Files)
 {
     public static CliArgs Parse(string[] args)
     {
         string? to = null, preset = null, classic = null;
-        bool install = false, uninstall = false, probe = false, quiet = false;
+        bool install = false, uninstall = false, dryRun = false, probe = false, quiet = false;
         var files = new List<string>();
         for (int i = 0; i < args.Length; i++)
         {
@@ -169,12 +183,13 @@ internal sealed record CliArgs(
                 case "--classic-menu" when i + 1 < args.Length: classic = args[++i]; break;
                 case "--install-menu": install = true; break;
                 case "--uninstall-menu": uninstall = true; break;
+                case "--dry-run": dryRun = true; break;
                 case "--probe": probe = true; break;
                 case "--quiet": quiet = true; break;
                 default: if (!args[i].StartsWith("--")) files.Add(args[i]); break;
             }
         }
-        return new CliArgs(to, preset, install, uninstall, classic, probe, quiet, files);
+        return new CliArgs(to, preset, install, uninstall, dryRun, classic, probe, quiet, files);
     }
 }
 

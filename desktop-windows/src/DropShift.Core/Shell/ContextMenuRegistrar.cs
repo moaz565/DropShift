@@ -1,9 +1,18 @@
 using System.Runtime.InteropServices;
+using System.Text;
 using DropShift.Core.Models;
 using DropShift.Core.Services;
 using Microsoft.Win32;
 
 namespace DropShift.Core.Shell;
+
+public sealed record RegistryValueEntry(string Name, string Value);
+public sealed record RegistryKeyPlan(string SubKeyPath, IReadOnlyList<RegistryValueEntry> Values);
+public sealed record RegistryValueRemoval(string SubKeyPath, string ValueName);
+public sealed record RegistryDryRunPlan(
+    IReadOnlyList<string> DeleteKeyTrees,
+    IReadOnlyList<RegistryValueRemoval> DeleteValues,
+    IReadOnlyList<RegistryKeyPlan> CreateKeys);
 
 /// <summary>
 /// Writes the Explorer right-click menu into HKEY_CURRENT_USER (no admin). Replaces the static .reg files:
@@ -17,65 +26,145 @@ public static class ContextMenuRegistrar
     private const string Verb = "DropShift";
     private static string ExtKey(string ext) => $@"Software\Classes\SystemFileAssociations\.{ext}\shell\{Verb}";
 
+    private static readonly string[] LegacyKeyTrees =
+    {
+        @"Software\Classes\*\shell\DropShift",
+        @"Software\Classes\Applications\DropShift.Cli.exe",
+        @"Software\Classes\DropShift.Assoc",
+        @"Software\Google\Chrome\NativeMessagingHosts\com.dropshift.host",
+        @"Software\Microsoft\Edge\NativeMessagingHosts\com.dropshift.host"
+    };
+
+    private static readonly string[] LegacyOpenWithExtensions = { "pptx", "docx", "pdf", "mp4" };
+
+    public static RegistryDryRunPlan BuildDryRunPlan(UserPreferences prefs)
+    {
+        var (deleteTrees, deleteValues) = BuildRemovePlan();
+        var createKeys = BuildInstallPlan(prefs);
+        return new RegistryDryRunPlan(deleteTrees, deleteValues, createKeys);
+    }
+
+    public static string FormatDryRun(UserPreferences prefs)
+    {
+        var plan = BuildDryRunPlan(prefs);
+        var sb = new StringBuilder();
+        sb.AppendLine("DropShift --install-menu --dry-run (HKCU; NO registry changes written)");
+        sb.AppendLine();
+
+        sb.AppendLine($"=== DELETE (Remove / cleanup: {plan.DeleteKeyTrees.Count} key trees, {plan.DeleteValues.Count} values) ===");
+        foreach (var key in plan.DeleteKeyTrees)
+            sb.AppendLine($"DELETE KEY TREE  HKCU\\{key}");
+        foreach (var val in plan.DeleteValues)
+            sb.AppendLine($"DELETE VALUE     HKCU\\{val.SubKeyPath} :: {val.ValueName}");
+
+        sb.AppendLine();
+        var extCount = FormatRouter.KnownExtensions.Count();
+        var totalCreateValues = plan.CreateKeys.Sum(k => k.Values.Count);
+        sb.AppendLine($"=== CREATE (Install: {plan.CreateKeys.Count} keys, {totalCreateValues} values across {extCount} extensions) ===");
+        foreach (var key in plan.CreateKeys)
+        {
+            sb.AppendLine($"CREATE KEY       HKCU\\{key.SubKeyPath}");
+            foreach (var v in key.Values)
+            {
+                var displayName = string.IsNullOrEmpty(v.Name) ? "(Default)" : v.Name;
+                sb.AppendLine($"                 {displayName} = \"{v.Value}\"");
+            }
+        }
+
+        sb.AppendLine();
+        sb.AppendLine($"Summary: {extCount} extensions, {plan.DeleteKeyTrees.Count} key trees to delete, {plan.DeleteValues.Count} values to delete, {plan.CreateKeys.Count} keys to create, {totalCreateValues} values to create.");
+        return sb.ToString();
+    }
+
     public static void Apply(UserPreferences prefs)
     {
         Remove(notify: false);
+        var keys = BuildInstallPlan(prefs);
+        foreach (var entry in keys)
+        {
+            using var k = Registry.CurrentUser.CreateSubKey(entry.SubKeyPath);
+            foreach (var v in entry.Values)
+                k.SetValue(v.Name, v.Value);
+        }
+        NotifyShell();
+    }
+
+    private static (IReadOnlyList<string> DeleteKeyTrees, IReadOnlyList<RegistryValueRemoval> DeleteValues) BuildRemovePlan()
+    {
+        var trees = new List<string>();
+        foreach (var ext in FormatRouter.KnownExtensions)
+            trees.Add(ExtKey(ext));
+        trees.AddRange(LegacyKeyTrees);
+
+        var values = LegacyOpenWithExtensions
+            .Select(ext => new RegistryValueRemoval($@"Software\Classes\.{ext}\OpenWithProgids", "DropShift.Assoc"))
+            .ToList();
+
+        return (trees, values);
+    }
+
+    private static IReadOnlyList<RegistryKeyPlan> BuildInstallPlan(UserPreferences prefs)
+    {
+        var keys = new List<RegistryKeyPlan>();
         var cli = AppPaths.CliExe;
         var app = AppPaths.AppExe;
+        var isPlayer = prefs.MultiSelectModel.Equals("Player", StringComparison.OrdinalIgnoreCase);
 
         foreach (var ext in FormatRouter.KnownExtensions)
         {
             var probe = "x." + ext;
             var category = FormatRouter.DetectCategory(probe);
+            var parentKey = ExtKey(ext);
 
-            using var parent = Registry.CurrentUser.CreateSubKey(ExtKey(ext));
-            parent.SetValue("MUIVerb", "Convert with DropShift");
-            parent.SetValue("SubCommands", "");
-            parent.SetValue("Icon", $"\"{cli}\",0");
-            if (prefs.MultiSelectModel.Equals("Player", StringComparison.OrdinalIgnoreCase)) parent.SetValue("MultiSelectModel", "Player");
+            var parentValues = new List<RegistryValueEntry>
+            {
+                new("MUIVerb", "Convert with DropShift"),
+                new("SubCommands", ""),
+                new("Icon", $"\"{cli}\",0")
+            };
+            if (isPlayer) parentValues.Add(new("MultiSelectModel", "Player"));
+            keys.Add(new RegistryKeyPlan(parentKey, parentValues));
 
             int n = 0;
-            AddVerb(parent, $"{n++:00}_options", "Convert with options…", $"\"{app}\" --options \"%1\"", prefs);
+            AddVerbPlan(keys, parentKey, $"{n++:00}_options", "Convert with options…", $"\"{app}\" --options \"%1\"", isPlayer);
 
             foreach (var t in FormatRouter.GetValidTargets(new[] { probe }, excludeSameFormat: true))
             {
                 if (t.OptionsOnly || prefs.HiddenTargets.Contains(t.Id)) continue;
-                AddVerb(parent, $"{n++:00}_{t.Id}", t.Label, $"\"{cli}\" --to {t.Id} \"%1\"", prefs);
+                AddVerbPlan(keys, parentKey, $"{n++:00}_{t.Id}", t.Label, $"\"{cli}\" --to {t.Id} \"%1\"", isPlayer);
             }
             // "Merge" is only valid for 2+ files, so GetValidTargets hides it for one path; Explorer decides at click time.
             if (category == FileCategory.Pdf && !prefs.HiddenTargets.Contains("pdf-merge"))
-                AddVerb(parent, $"{n++:00}_pdf-merge", "Merge selected PDFs", $"\"{cli}\" --to pdf-merge \"%1\"", prefs);
+                AddVerbPlan(keys, parentKey, $"{n++:00}_pdf-merge", "Merge selected PDFs", $"\"{cli}\" --to pdf-merge \"%1\"", isPlayer);
 
             foreach (var p in prefs.Presets.Where(p => p.EnabledInMenu && !prefs.HiddenTargets.Contains(p.TargetFormat) && p.Categories.Contains(category)))
-                AddVerb(parent, $"{n++:00}_{p.Id}", p.Label, $"\"{cli}\" --preset {p.Id} \"%1\"", prefs);
+                AddVerbPlan(keys, parentKey, $"{n++:00}_{p.Id}", p.Label, $"\"{cli}\" --preset {p.Id} \"%1\"", isPlayer);
         }
-        NotifyShell();
+
+        return keys;
     }
 
-    private static void AddVerb(RegistryKey parent, string name, string label, string command, UserPreferences prefs)
+    private static void AddVerbPlan(List<RegistryKeyPlan> keys, string parentKey, string name, string label, string command, bool isPlayer)
     {
-        using var verb = parent.CreateSubKey(@"shell\" + name);
-        verb.SetValue("MUIVerb", label);
-        if (prefs.MultiSelectModel.Equals("Player", StringComparison.OrdinalIgnoreCase)) verb.SetValue("MultiSelectModel", "Player");
-        using var cmd = verb.CreateSubKey("command");
-        cmd.SetValue("", command);
+        var verbKey = $@"{parentKey}\shell\{name}";
+        var verbValues = new List<RegistryValueEntry> { new("MUIVerb", label) };
+        if (isPlayer) verbValues.Add(new("MultiSelectModel", "Player"));
+        keys.Add(new RegistryKeyPlan(verbKey, verbValues));
+        keys.Add(new RegistryKeyPlan($@"{verbKey}\command", new[] { new RegistryValueEntry("", command) }));
     }
 
     public static void Remove(bool notify = true)
     {
         var cu = Registry.CurrentUser;
-        foreach (var ext in FormatRouter.KnownExtensions) cu.DeleteSubKeyTree(ExtKey(ext), false);
+        var (trees, values) = BuildRemovePlan();
 
-        // Leftovers from the first handoff (static .reg + Chrome native host). Safe to delete.
-        cu.DeleteSubKeyTree(@"Software\Classes\*\shell\DropShift", false);
-        cu.DeleteSubKeyTree(@"Software\Classes\Applications\DropShift.Cli.exe", false);
-        cu.DeleteSubKeyTree(@"Software\Classes\DropShift.Assoc", false);
-        cu.DeleteSubKeyTree(@"Software\Google\Chrome\NativeMessagingHosts\com.dropshift.host", false);
-        cu.DeleteSubKeyTree(@"Software\Microsoft\Edge\NativeMessagingHosts\com.dropshift.host", false);
-        foreach (var ext in new[] { "pptx", "docx", "pdf", "mp4" })
+        foreach (var tree in trees)
+            cu.DeleteSubKeyTree(tree, false);
+
+        foreach (var val in values)
         {
-            using var k = cu.OpenSubKey($@"Software\Classes\.{ext}\OpenWithProgids", writable: true);
-            k?.DeleteValue("DropShift.Assoc", false);
+            using var k = cu.OpenSubKey(val.SubKeyPath, writable: true);
+            k?.DeleteValue(val.ValueName, false);
         }
         if (notify) NotifyShell();
     }
