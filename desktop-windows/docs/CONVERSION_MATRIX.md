@@ -1,7 +1,6 @@
 # DropShift conversion matrix
 
-Status: after M1 (2026-12-02). Verified = actually run on this Windows PC and the output was checked.
-Routes marked **pending M4** need an engine that is not installed yet (installed via winget in M4).
+Status: after M4 (2026-12-02). Verified = actually run on this Windows PC and the output was checked.
 
 ## Engines detected on this PC
 
@@ -11,9 +10,10 @@ Routes marked **pending M4** need an engine that is not installed yet (installed
 | PdfSharpCore 1.3.65 | in-process | installed |
 | Mammoth 1.13.0 / Markdig / ReverseMarkdown | in-process | installed |
 | Edge headless | C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe | installed |
-| FFmpeg (Gyan.FFmpeg) | — | **not installed** (M4) |
-| Ghostscript (ArtifexSoftware.GhostScript) | — | **not installed** (M4) |
-| LibreOffice (TheDocumentFoundation.LibreOffice) | — | **not installed** (M4) |
+| FFmpeg (Gyan.FFmpeg 9.1) | WinGet Packages / Links | installed |
+| mutool (ArtifexSoftware.mutool 1.28.5) | WinGet Packages / Links | installed |
+| Ghostscript (detect-only) | — | **not installed** (detect-only, optional for pdf-compress) |
+| LibreOffice (TheDocumentFoundation.LibreOffice 26.8.3.1) | C:\Program Files\LibreOffice\program\soffice.exe | installed |
 | Microsoft Office COM | — | not registered on this PC |
 
 ## Target routes
@@ -27,17 +27,17 @@ Routes marked **pending M4** need an engine that is not installed yet (installed
 | pdf | png/jpg/webp/… (images) | PdfSharpCore | **yes** | one image per A4 page (landscape if wide); N images in one invocation = ONE pdf |
 | pdf | md / html / txt | Edge headless | **yes** | fresh --user-data-dir, --no-pdf-header-footer; Arabic gets dir=auto |
 | pdf | docx | Mammoth → Edge headless | **yes** | basic layout only (no Office engine); tables + images preserved |
-| pdf | doc/rtf/odt/ppt/pptx/xls/xlsx | Office COM → LibreOffice | **pending M4** | engine missing; fallback chain implemented but untested |
-| pdf-compress | pdf | Ghostscript (/ebook etc.) | **pending M4** | engine missing; smaller-output check deferred |
-| pdf-pages-png / pdf-pages-jpg | pdf | Ghostscript | **pending M4** | engine missing |
+| pdf | doc/rtf/odt/ppt/pptx/xls/xlsx | Office COM → LibreOffice | **yes** | verified with LibreOffice 26.8.3.1 (`presentation.pptx`, `spreadsheet.xlsx` → PDF) |
+| pdf-compress | pdf | Ghostscript (detect-only) | **UNVERIFIED** | not in `HiddenTargets`; shown only when Ghostscript is detected. Menu is built at `--install-menu` time, so re-run it after installing Ghostscript |
+| pdf-pages-png / pdf-pages-jpg | pdf | mutool (PNG); mutool PNG + SkiaSharp for JPG | **yes** | verified with mutool 1.28.5 on 1-page and 3-page PDFs (mutool has no JPG raster format, so JPG uses PNG→SkiaSharp) |
 | pdf-merge | pdf (2+) | PdfSharpCore | **yes** | reads PdfSharpCore AND a real Edge-printed PDF; natural filename order; all-or-nothing |
 | pdf-split | pdf | PdfSharpCore | **yes** | one PDF per page in a zip |
 | pdf-rotate | pdf | PdfSharpCore | **yes** | 90° steps |
 | pdf-extract | pdf | PdfSharpCore | **yes** | page range via options window; CLI default = all pages |
 | pdf-watermark | pdf | PdfSharpCore | **yes** | engine test with real text; needs font resolver (set); CLI without text fails with a clear message |
-| mp3 / wav / flac | video/audio | ffmpeg | **pending M4** | engine missing |
-| mp4-compressed | video | ffmpeg | **pending M4** | engine missing |
-| gif (animated) | video | ffmpeg | **pending M4** | engine missing; GIF as INPUT image untested (no fixture yet) |
+| mp3 / wav / flac | video/audio | ffmpeg | **yes** | verified with FFmpeg 9.1 (`sample70.mp4` → mp3, `sample.mp3` → wav, `sample.wav` → flac) |
+| mp4-compressed | video | ffmpeg | **yes** | verified with FFmpeg 9.1 (`sample70.mp4` → `sample70-compressed.mp4`); E7 progress + Cancel verified |
+| gif (animated) | video | ffmpeg | **yes** | verified with FFmpeg 9.1 (`sample70.mp4` → `sample70.gif`); GIF as INPUT image untested |
 | docx-md | docx | Mammoth + ReverseMarkdown | **yes** | tables and images survive |
 | docx-html | docx | Mammoth | **yes** | Arabic text preserved |
 

@@ -18,7 +18,7 @@ What matters: it works, it is fast, and it leaves **nothing of DropShift running
 |-----|------|
 | **P0** | **Right-click conversions in Explorer with no DropShift app/service/tray running in the background.** Explorer launches a tiny exe, it converts, it exits. |
 | P1 | Settings + "Convert with options…" in an Avalonia app that only runs **when the user opens it**. |
-| P2 | Missing engines (ffmpeg, Ghostscript, LibreOffice) are detected and offered via `winget install`, with the user's approval. |
+| P2 | Missing engines (ffmpeg, mutool, LibreOffice) are detected and offered via `winget install`, with the user's approval. Ghostscript is detect-only (optional, for `pdf-compress`) and is never installed by DropShift. |
 | **Later — do NOT start** | Chrome extension / Native Messaging · "Open with…" / `OpenWithProgids` registration · Windows 11 top-level menu (`IExplorerCommand`) · PDF Studio window · auto-update · code signing · bundled/pruned LibreOffice. |
 
 ### Product-scope clarification
@@ -91,11 +91,11 @@ Removed from v1: all `.reg` files (replaced by the registrar), `NativeMessagingH
 |---|---|---|---|
 | 1 | `UserPreferences.MultiSelectModel` defaults to `"Document"` | default **`"Player"`** (§5) | M0 |
 | 2 | no registry dry-run | `DropShift.Cli.exe --install-menu --dry-run` (prints keys, writes nothing) | start of M2 |
-| 3 | `InstallViaWingetAsync` always passes `--silent` | per-engine behaviour; Ghostscript interactive fallback + timeout (§5) | M4 |
+| 3 | `InstallViaWingetAsync` had no timeout or per-engine notes | timeout + tree-kill on timeout; Ghostscript is detect-only (never installed via winget) (§5) | M4 |
 | 4 | `EngineManager` only reads the process `PATH` | also re-read User+Machine `PATH` from the registry after a winget install | M4 |
 | 5 | failure dialog lists up to 5 errors without counts | "N of M failed" + first errors + log path (§5, Batch behaviour) | M4 |
 | 6 | `Cli` always runs `BatchCollector` | optionally skip the pipe when one invocation already carries several paths, **only if E1 shows that happens** | M3 |
-| 7 | `uninstall.ps1` has `-RemoveFiles` / `-RemoveSettings` | default + `-RemoveData` behaviour in §5 ("Uninstall") | M7 |
+| 7 | `uninstall.ps1` has `-RemoveFiles` / `-RemoveSettings` | default = complete removal, `-KeepData` keeps settings and logs (§5, "Uninstall") | M7 |
 
 ## 5. Decisions already made (change only with evidence, recorded in STATUS.md)
 
@@ -125,11 +125,10 @@ committed safely, leave the existing destination untouched and report it. Never 
 **Temp file → move.** Output goes to `name.part-<guid>.ext` beside the target and is moved on success.
 
 **Engines.** No bundling or hand-written downloads. Detect → ask once (the in-app Yes/No dialog is a deliberate feature) → `winget install --id … -e`.
-- IDs to verify with `winget show` before relying on them: `Gyan.FFmpeg`, `TheDocumentFoundation.LibreOffice`, `ArtifexSoftware.GhostScript`.
-- **Ghostscript** removed silent installation in 10.01.0. Do not force `--silent` for it: check `winget show --id ArtifexSoftware.GhostScript -e`, and if silent
-  install is unsupported or hangs, run an interactive install (after the user's Yes) with a **timeout**. On timeout: do not assume success, terminate only the
-  installer process DropShift started, re-detect, report the failure, and leave the input untouched. Ghostscript is needed only for PDF compress and
-  PDF-pages-to-image; every other route must work without it.
+- IDs to verify with `winget show` before relying on them: `Gyan.FFmpeg`, `TheDocumentFoundation.LibreOffice`, `ArtifexSoftware.mutool`.
+- **Ghostscript** is detect-only, never installed via winget. Probe in this order: `gswin64c.exe` on PATH, `%ProgramFiles%\\gs\\gs*\\bin\\gswin64c.exe` (pick the newest version), and the Artifex registry key under `HKLM\\SOFTWARE\\Artifex\\GPL Ghostscript`. Do not cache a negative result across runs.
+- **mutool** (`ArtifexSoftware.mutool`) is the engine for `pdf-pages-png` and `pdf-pages-jpg`. Install via winget with silent install (portable zip). Use `mutool draw -r DPI -o <outdir>\\page-%d.png <input.pdf>`. For JPG, render PNG first then convert via SkiaSharp if mutool cannot write JPG directly.
+- **pdf-compress** keeps Ghostscript as the engine, but is a DETECT-ONLY optional engine. DropShift never tries to install it. The route stays in HiddenTargets unless Ghostscript is found on this PC. If the user triggers it without Ghostscript, show: "Install Ghostscript from ghostscript.com to enable PDF compression." Never offer a winget install for it.
 - **After a winget install** re-read the User and Machine `PATH` from the registry (`HKCU\Environment`, `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment`)
   in addition to probing the WinGet `Links` / `Packages` folders, so the waiting job finds the binary without restarting.
 
@@ -148,8 +147,8 @@ Never `--headless=old` (removed in Chrome 132; Edge-specific behaviour is unveri
 
 **Publish** framework-dependent (needs the .NET 8 runtime, including the Desktop runtime for the WinForms CLI); `-SelfContained` is a switch. State this requirement in the README.
 
-**Uninstall.** Default: remove only DropShift's own registry entries (including the legacy keys) and the installed binaries; **keep `settings.json` and `logs\`**.
-`-RemoveData`: also delete settings and logs (complete cleanup). Never touch unrelated files.
+**Uninstall.** Default (user decision, 2026-12-02): COMPLETE removal of everything DropShift created: its registry entries (including the legacy keys), the installed binaries, caches, logs and `settings.json`. Never touch unrelated files.
+`-KeepData`: keep `settings.json` and the `logs` folder. Engines installed through winget (ffmpeg, mutool, LibreOffice) and a manual Ghostscript are separate programs and are NOT removed; the script prints the `winget uninstall` commands. The Windows 11 classic-menu tweak is reverted only with `-ClassicMenuOff`.
 
 ## 6. Milestones (one prompt each; stop and wait for the user's approval at the end of each)
 

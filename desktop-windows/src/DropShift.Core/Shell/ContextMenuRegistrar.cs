@@ -110,6 +110,10 @@ public static class ContextMenuRegistrar
         var app = AppPaths.AppExe;
         var isPlayer = prefs.MultiSelectModel.Equals("Player", StringComparison.OrdinalIgnoreCase);
 
+        var gsAvailable = new EngineManager(prefs).ResolveGhostscript() is not null;
+        bool IsTargetHidden(string targetId) =>
+            prefs.HiddenTargets.Contains(targetId) || (targetId == "pdf-compress" && !gsAvailable);
+
         foreach (var ext in FormatRouter.KnownExtensions)
         {
             var probe = "x." + ext;
@@ -130,14 +134,14 @@ public static class ContextMenuRegistrar
 
             foreach (var t in FormatRouter.GetValidTargets(new[] { probe }, excludeSameFormat: true))
             {
-                if (t.OptionsOnly || prefs.HiddenTargets.Contains(t.Id)) continue;
+                if (t.OptionsOnly || IsTargetHidden(t.Id)) continue;
                 AddVerbPlan(keys, parentKey, $"{n++:00}_{t.Id}", t.Label, $"\"{cli}\" --to {t.Id} \"%1\"", isPlayer);
             }
             // "Merge" is only valid for 2+ files, so GetValidTargets hides it for one path; Explorer decides at click time.
-            if (category == FileCategory.Pdf && !prefs.HiddenTargets.Contains("pdf-merge"))
+            if (category == FileCategory.Pdf && !IsTargetHidden("pdf-merge"))
                 AddVerbPlan(keys, parentKey, $"{n++:00}_pdf-merge", "Merge selected PDFs", $"\"{cli}\" --to pdf-merge \"%1\"", isPlayer);
 
-            foreach (var p in prefs.Presets.Where(p => p.EnabledInMenu && !prefs.HiddenTargets.Contains(p.TargetFormat) && p.Categories.Contains(category)))
+            foreach (var p in prefs.Presets.Where(p => p.EnabledInMenu && !IsTargetHidden(p.TargetFormat) && p.Categories.Contains(category)))
                 AddVerbPlan(keys, parentKey, $"{n++:00}_{p.Id}", p.Label, $"\"{cli}\" --preset {p.Id} \"%1\"", isPlayer);
         }
 

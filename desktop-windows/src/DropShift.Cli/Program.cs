@@ -117,10 +117,9 @@ internal static class Program
             results = RunBatch(files, target, options, prefs, engines);
         }
 
-        var failures = results.Where(r => !r.Success).ToList();
-        if (failures.Count > 0)
+        if (results.Any(r => !r.Success))
         {
-            Ui.Error(string.Join("\n\n", failures.Select(f => f.ErrorMessage).Take(5)) + $"\n\nLog: {Log.CurrentFile}");
+            Ui.Error(ConversionEngine.FormatFailureSummary(results, Log.CurrentFile));
             return 1;
         }
         return 0;

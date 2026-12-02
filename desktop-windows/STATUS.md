@@ -1,3 +1,74 @@
+# STATUS (after M4 — errors, progress, cancel, winget)
+
+Windows: 10.0.26300 (Windows 11)   .NET SDK: 8.0.428   Date: 2026-12-02
+
+## M4 — Errors, progress, cancel, winget
+
+**Handoff vs repo:** Implemented deltas 3–5 + mutool/detect-only Ghostscript changes, installed approved winget engines (`ArtifexSoftware.mutool` 1.28.5, `Gyan.FFmpeg` 9.1, `TheDocumentFoundation.LibreOffice` 26.8.3.1), and unhid all verified routes (`HiddenTargets = new()`, with `pdf-compress` dynamically gated by Ghostscript detection).
+
+**Built:**
+- `dotnet build desktop-windows/DropShift.sln -c Release --no-restore` → Build succeeded. 0 Warning(s) 0 Error(s).
+- `dotnet test desktop-windows/DropShift.sln -c Release --no-build` → Passed! **71/71** tests in `DropShift.Core.Tests`.
+
+**Ran:**
+- `winget show` → `Gyan.FFmpeg` (9.1, portable zip, `--silent`), `TheDocumentFoundation.LibreOffice` (26.8.3.1, msi, `--silent`), `ArtifexSoftware.mutool` (1.28.5, portable zip, `--silent`), `ArtifexSoftware.GhostScript` (not in winget catalog).
+- Missing-engine flow (`DropShift.Cli.exe --to pdf presentation.pptx` → Yes on winget prompt) → `TheDocumentFoundation.LibreOffice` 26.8.3.1 installed via winget; raised `DefaultWingetTimeout` from 5 min to 10 min after observing the ~350 MB MSI download+install took ~5m 02s.
+- LibreOffice routes: `presentation.pptx` → `presentation.pdf` (12,492 B), `spreadsheet.xlsx` → `spreadsheet.pdf` (14,751 B), both exit `0`.
+- FFmpeg 9.1 routes: `sample.mp3` → `wav` (exit `0`), `sample.wav` → `flac` (exit `0`), `sample70.mp4` → `mp3` (exit `0`, 1,681,493 B), `mp4-compressed` (exit `0`, 1,457,000 B), `gif` (exit `0`, 13,580,427 B).
+- **E7 (ffmpeg progress) & Cancel:** Ran 1080p 70s `mp4-compressed` job; `ProgressForm` progress bar updated smoothly via `stderr` `time=` parsing (`pos=0` → `27` → `41`); clicking **Cancel** exited `DropShift.Cli.exe` (`exit=1`), killed child `ffmpeg.exe` (`childLeft=0`), and removed `*.part-*` (`partsLeft=0`).
+- **Error dialogs + log path:**
+  - Read-only folder (`icacls /deny`) → failure dialog shown (`1 of 1 failed:`), `Log: ...\dropshift-*.log` present, exit `1`.
+  - Locked file (`FileShare.None`) → failure dialog shown (`1 of 1 failed:`), `Log: ...\dropshift-*.log` present, exit `1`.
+  - Encrypted PDF (`encrypted.pdf`) → verified in M1 (`T22`).
+  - `pdf-compress` without Ghostscript → `Install Ghostscript from ghostscript.com to enable PDF compression.` (no winget prompt).
+
+**Works:** All FFmpeg, mutool, LibreOffice, Edge, PdfSharpCore, and SkiaSharp routes; E7 progress + Cancel cleanup; `"N of M failed"` error dialogs with log path; registry `PATH` refresh.
+
+**Broken / not verified:**
+- `pdf-compress` with Ghostscript **present** → **UNVERIFIED** (Ghostscript not installed on this PC).
+- M5 (`DropShift.App` Settings/Options UI) and M6/M7 (`E3`, `E5`, `E6`, `uninstall.ps1`).
+
+**Decisions changed:**
+- `EngineManager.DefaultWingetTimeout`: raised from 5 minutes to 10 minutes because `TheDocumentFoundation.LibreOffice` MSI download+install took slightly over 5 minutes.
+
+---
+
+## M4 — mutool + Ghostscript engine changes
+
+**Handoff vs repo:** Implemented the mutool + detect-only Ghostscript change request:
+- `pdf-pages-png` and `pdf-pages-jpg` now use `mutool` (`ArtifexSoftware.mutool`), with `pdf-pages-jpg` rendering PNG via `mutool draw` and converting to JPG via SkiaSharp (since `mutool` 1.28.5 does not support JPG raster output directly).
+- `pdf-compress` keeps Ghostscript as a **detect-only** optional engine; DropShift never offers or runs `winget install` for it.
+- `ResolveGhostscript()` probes in order: manual override -> `gswin64c.exe` on PATH -> `%ProgramFiles%\gs\gs*\bin\gswin64c.exe` (newest version) -> `HKLM\SOFTWARE\Artifex\GPL Ghostscript`.
+- Also includes `ANTIGRAVITY_HANDOFF.md` (§4, §5), `docs/CONVERSION_MATRIX.md`, `OptionsWindow.axaml.cs`, `uninstall.ps1`, and `README.md` updates present in the working tree.
+
+**Built:**
+- `dotnet build desktop-windows/DropShift.sln -c Release --no-restore` → Build succeeded. 0 Warning(s) 0 Error(s).
+- `dotnet test desktop-windows/DropShift.sln -c Release --no-build` → Passed! **71/71** tests in `DropShift.Core.Tests` (including `EngineManagerTests` and `PdfRasterizeTests` with `mutool`).
+
+**Ran:**
+- `winget show --id ArtifexSoftware.mutool -e` → Version `1.28.5`, Publisher `Artifex Software`, Installer Type `portable (zip)`.
+- `winget show --id ArtifexSoftware.GhostScript -e` → `No package found matching input criteria.`
+- `winget install --id ArtifexSoftware.mutool -e --silent --accept-package-agreements --accept-source-agreements` → installed `1.28.5`; verified `mutool draw -h` supports `png` (not `jpg`).
+- `DropShift.Cli.exe --to pdf-pages-png` and `--to pdf-pages-jpg` on 1-page (`printed-from-browser.pdf`) and 3-page (`simple-3pages.pdf`) fixtures → exit `0`, 1 and 3 page entries respectively, inputs untouched.
+- `DropShift.Cli.exe --install-menu --dry-run` (with GS absent) → `pdf-compress` and `preset-pdf-email` hidden.
+- `DropShift.Cli.exe --to pdf-compress` (with GS absent) → failed cleanly with `Install Ghostscript from ghostscript.com to enable PDF compression.` (no winget prompt).
+
+**Works:** `pdf-pages-png`, `pdf-pages-jpg` (via `mutool` 1.28.5 + SkiaSharp), Ghostscript absent detection & menu hiding, clear error message on direct `pdf-compress` invocation.
+
+**Broken / not verified:**
+- `pdf-compress` with Ghostscript **present** → **UNVERIFIED** (Ghostscript not installed on this PC).
+- Remaining M4 items (`Gyan.FFmpeg` and `TheDocumentFoundation.LibreOffice` installs, >1-min ffmpeg job + Cancel, E7 ffmpeg progress, read-only folder / locked file failure dialogs) → next after review.
+
+**Decisions changed:**
+- Ghostscript: changed from "interactive winget fallback" to "detect-only, never installed via winget".
+- `pdf-pages-png` / `pdf-pages-jpg`: changed from Ghostscript to `mutool` (`ArtifexSoftware.mutool`).
+- `pdf-compress`: stays Ghostscript, detect-only, hidden unless Ghostscript is detected.
+- No new NuGet packages added.
+
+**Proposals (out of scope):** —
+
+---
+
 # STATUS (after M2+M3 — Right-click menu + Multi-select)
 
 Windows: 10.0.26300 (Windows 11)   .NET SDK: 8.0.428   Date: 2026-12-02

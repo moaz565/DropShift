@@ -59,6 +59,17 @@ public sealed class ConversionEngine
         return results;
     }
 
+    public static string FormatFailureSummary(IReadOnlyList<ConversionResult> results, string logFile, int maxErrors = 5)
+    {
+        var failures = results.Where(r => !r.Success).ToList();
+        var lines = new List<string> { $"{failures.Count} of {results.Count} failed:" };
+        lines.AddRange(failures.Select(f => f.ErrorMessage).Where(m => !string.IsNullOrWhiteSpace(m)).Take(maxErrors)!);
+        if (failures.Count > maxErrors)
+            lines.Add($"...and {failures.Count - maxErrors} more.");
+        lines.Add($"Log: {logFile}");
+        return string.Join("\n\n", lines);
+    }
+
     private async Task<ConversionResult> RunOneAsync(
         IReadOnlyList<string> files,
         FormatTargetMeta target,
@@ -169,7 +180,7 @@ public sealed class ConversionEngine
             }
 
             case "pdf-pages-png": case "pdf-pages-jpg":
-                return await RasterizePdfAsync(primary, tmp, id == "pdf-pages-png", o.PdfDpi, report, ct);
+                return await RasterizePdfAsync(primary, tmp, id == "pdf-pages-png", o, report, ct);
 
             case "docx-html":
                 await File.WriteAllTextAsync(tmp, new Mammoth.DocumentConverter().ConvertToHtml(primary).Value, ct);
@@ -225,24 +236,41 @@ public sealed class ConversionEngine
         return $"FFmpeg ({id})";
     }
 
-    // ---------------- Ghostscript ----------------
-    private async Task<string> RasterizePdfAsync(string input, string outZip, bool png, int dpi, Action<double?, string> report, CancellationToken ct)
+    // ---------------- MuPDF (mutool) ----------------
+    private async Task<string> RasterizePdfAsync(string input, string outZip, bool png, ConversionOptions o, Action<double?, string> report, CancellationToken ct)
     {
-        var gs = _engines.RequireGhostscript();
+        var mutool = _engines.RequireMutool();
+        var fullInput = Path.GetFullPath(input);
+        if (!File.Exists(fullInput))
+            throw new FileNotFoundException($"Input file not found: {fullInput}", fullInput);
+
+        var dpi = o.PdfDpi > 0 ? o.PdfDpi : 150;
         report(null, "Rendering pages");
-        var ext = png ? "png" : "jpg";
         var tempDir = Path.Combine(Path.GetTempPath(), "dropshift-pages-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDir);
         try
         {
-            await RunToolAsync(gs, new[]
+            await RunToolAsync(mutool, new[]
             {
-                $"-sDEVICE={(png ? "png16m" : "jpeg")}", $"-r{dpi}", "-dTextAlphaBits=4", "-dGraphicsAlphaBits=4",
-                "-dNOPAUSE", "-dQUIET", "-dBATCH", $"-sOutputFile={Path.Combine(tempDir, $"page-%03d.{ext}")}", input
+                "draw", "-q", "-r", dpi.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                "-o", Path.Combine(tempDir, "page-%d.png"), fullInput
             }, ct);
+
+            if (!png)
+            {
+                report(null, "Converting pages to JPG");
+                foreach (var pngFile in Directory.EnumerateFiles(tempDir, "page-*.png"))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var jpgFile = Path.ChangeExtension(pngFile, ".jpg");
+                    ImageTools.Convert(pngFile, jpgFile, "jpg", o);
+                    File.Delete(pngFile);
+                }
+            }
+
             if (File.Exists(outZip)) File.Delete(outZip);
             ZipFile.CreateFromDirectory(tempDir, outZip);
-            return $"Ghostscript ({dpi} DPI)";
+            return png ? $"mutool ({dpi} DPI)" : $"mutool + SkiaSharp ({dpi} DPI)";
         }
         finally { try { Directory.Delete(tempDir, true); } catch { } }
     }

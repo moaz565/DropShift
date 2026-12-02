@@ -1,4 +1,5 @@
 using DropShift.Core.Models;
+using Microsoft.Win32;
 
 namespace DropShift.Core.Services;
 
@@ -38,7 +39,8 @@ public sealed class EngineManager
     public IReadOnlyList<DetectedEngineStatus> ProbeAll() => new[]
     {
         Status("ffmpeg", "FFmpeg (audio/video)", ResolveFfmpeg(), "winget install --id Gyan.FFmpeg -e"),
-        Status("ghostscript", "Ghostscript (PDF compress / rasterize)", ResolveGhostscript(), "winget install --id ArtifexSoftware.GhostScript -e"),
+        Status("mutool", "MuPDF mutool (PDF pages to PNG/JPG)", ResolveMutool(), "winget install --id ArtifexSoftware.mutool -e"),
+        Status("ghostscript", "Ghostscript (optional, PDF compress)", ResolveGhostscript(), "Install from ghostscript.com (optional, for PDF compress)"),
         Status("libreoffice", "LibreOffice (Office to PDF)", ResolveLibreOffice(), "winget install --id TheDocumentFoundation.LibreOffice -e"),
         Status("browser", "Edge / Chrome (HTML, Markdown, DOCX to PDF)", ResolveBrowser(), "Edge ships with Windows"),
         Status("msoffice", "Microsoft Office (Word / PowerPoint / Excel)", IsComInstalled("Word.Application") ? "COM" : null, "optional"),
@@ -54,13 +56,21 @@ public sealed class EngineManager
         Path.Combine(WingetLinks, "ffmpeg.exe"),
         FindInWingetPackages("Gyan.FFmpeg", "ffmpeg.exe"));
 
+    public string? ResolveMutool() => First(
+        Path.Combine(AppPaths.EnginesRoot, "mutool", "mutool.exe"),
+        FindOnPath("mutool.exe"),
+        Path.Combine(WingetLinks, "mutool.exe"),
+        FindInWingetPackages("ArtifexSoftware.mutool", "mutool.exe"));
+
+    /// <summary>
+    /// Detect-only probe for Ghostscript (never cached negative, never installed via winget):
+    /// manual override -> gswin64c.exe on PATH -> %ProgramFiles%\gs\gs*\bin\gswin64c.exe -> HKLM\SOFTWARE\Artifex\GPL Ghostscript.
+    /// </summary>
     public string? ResolveGhostscript() => First(
         Override(_prefs.GhostscriptPath),
-        Path.Combine(AppPaths.EnginesRoot, "ghostscript", "gswin64c.exe"),
         FindOnPath("gswin64c.exe"),
-        Path.Combine(WingetLinks, "gswin64c.exe"),
         NewestGsUnder(Path.Combine(ProgramFiles, "gs")),
-        NewestGsUnder(Path.Combine(ProgramFilesX86, "gs")));
+        FindGhostscriptInRegistry());
 
     public string? ResolveLibreOffice() => First(
         Override(_prefs.LibreOfficePath),
@@ -81,19 +91,95 @@ public sealed class EngineManager
     }
 
     public string RequireFfmpeg() => ResolveFfmpeg() ?? throw new EngineMissingException("ffmpeg", "FFmpeg", "Gyan.FFmpeg");
-    public string RequireGhostscript() => ResolveGhostscript() ?? throw new EngineMissingException("ghostscript", "Ghostscript", "ArtifexSoftware.GhostScript");
+    public string RequireMutool() => ResolveMutool() ?? throw new EngineMissingException("mutool", "MuPDF (mutool)", "ArtifexSoftware.mutool");
+    public string RequireGhostscript() => ResolveGhostscript()
+        ?? throw new InvalidOperationException("Install Ghostscript from ghostscript.com to enable PDF compression.");
 
-    /// <summary>Runs `winget install` silently. Verify the package ids with `winget search` if one ever stops resolving.</summary>
-    public async Task InstallViaWingetAsync(string wingetId, CancellationToken ct = default)
+    private static readonly TimeSpan DefaultWingetTimeout = TimeSpan.FromMinutes(10);
+
+    /// <summary>Builds the silent winget install arguments for <paramref name="wingetId"/>.</summary>
+    public static IReadOnlyList<string> BuildWingetInstallArgs(string wingetId) => new[]
+    {
+        "install", "--id", wingetId, "-e", "--silent",
+        "--accept-package-agreements", "--accept-source-agreements"
+    };
+
+    /// <summary>
+    /// Runs `winget install` with per-engine arguments and a timeout. On timeout, kills only the
+    /// installer process tree DropShift started, re-detects, and throws without assuming success.
+    /// </summary>
+    public async Task InstallViaWingetAsync(string wingetId, CancellationToken ct = default, TimeSpan? timeout = null)
     {
         var winget = FindOnPath("winget.exe") ?? Path.Combine(Local, "Microsoft", "WindowsApps", "winget.exe");
         if (!File.Exists(winget)) throw new FileNotFoundException("winget.exe was not found. Install 'App Installer' from the Microsoft Store.");
-        var res = await ProcessRunner.RunAsync(winget, new[]
+
+        var effectiveTimeout = timeout ?? DefaultWingetTimeout;
+        using var timeoutCts = new CancellationTokenSource(effectiveTimeout);
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
+
+        ProcessResult res;
+        try
         {
-            "install", "--id", wingetId, "-e", "--silent",
-            "--accept-package-agreements", "--accept-source-agreements"
-        }, ct);
+            res = await ProcessRunner.RunAsync(winget, BuildWingetInstallArgs(wingetId), linkedCts.Token);
+        }
+        catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            RefreshProcessPathFromRegistry();
+            throw new TimeoutException($"winget install for '{wingetId}' timed out after {effectiveTimeout.TotalMinutes:0.#} minutes. The installer was stopped; no files were modified.");
+        }
+
         if (res.ExitCode != 0) throw new InvalidOperationException($"winget exited with {res.ExitCode}:\n{res.Tail}");
+        RefreshProcessPathFromRegistry();
+    }
+
+    /// <summary>
+    /// Re-reads Machine and User PATH from the registry, expands environment variables, and updates
+    /// the current process PATH so newly installed engines are found without restarting.
+    /// </summary>
+    public static void RefreshProcessPathFromRegistry()
+    {
+        var (machinePath, userPath) = ReadRegistryPaths();
+        var merged = MergeAndExpandPath(Environment.GetEnvironmentVariable("PATH"), machinePath, userPath);
+        if (!string.IsNullOrEmpty(merged))
+            Environment.SetEnvironmentVariable("PATH", merged);
+    }
+
+    public static string MergeAndExpandPath(string? processPath, string? machinePath, string? userPath)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var dirs = new List<string>();
+        foreach (var raw in new[] { userPath, machinePath, processPath })
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            var expanded = Environment.ExpandEnvironmentVariables(raw);
+            foreach (var part in expanded.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var trimmed = part.Trim().TrimEnd('\\', '/');
+                if (trimmed.Length == 0) continue;
+                if (seen.Add(trimmed))
+                    dirs.Add(trimmed);
+            }
+        }
+        return string.Join(Path.PathSeparator, dirs);
+    }
+
+    private static (string? MachinePath, string? UserPath) ReadRegistryPaths()
+    {
+        string? machine = null;
+        string? user = null;
+        try
+        {
+            using var hklm = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Session Manager\Environment");
+            machine = hklm?.GetValue("Path", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+        }
+        catch { }
+        try
+        {
+            using var hkcu = Registry.CurrentUser.OpenSubKey(@"Environment");
+            user = hkcu?.GetValue("Path", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+        }
+        catch { }
+        return (machine, user);
     }
 
     // ---- helpers ----
@@ -102,7 +188,8 @@ public sealed class EngineManager
 
     private static string? FindOnPath(string exeName)
     {
-        var envPath = Environment.GetEnvironmentVariable("PATH");
+        var (machinePath, userPath) = ReadRegistryPaths();
+        var envPath = MergeAndExpandPath(Environment.GetEnvironmentVariable("PATH"), machinePath, userPath);
         if (string.IsNullOrWhiteSpace(envPath)) return null;
         foreach (var dir in envPath.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
         {
@@ -137,10 +224,50 @@ public sealed class EngineManager
         {
             if (!Directory.Exists(gsRoot)) return null;
             return Directory.EnumerateDirectories(gsRoot, "gs*")
-                .OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase)
+                .OrderByDescending(d => ParseVersion(Path.GetFileName(d).TrimStart('g', 's', 'G', 'S')))
                 .Select(d => Path.Combine(d, "bin", "gswin64c.exe"))
                 .FirstOrDefault(File.Exists);
         }
         catch { return null; }
+    }
+
+    private static string? FindGhostscriptInRegistry()
+    {
+        try
+        {
+            using var baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64)
+                .OpenSubKey(@"SOFTWARE\Artifex\GPL Ghostscript");
+            if (baseKey is null) return null;
+
+            foreach (var subName in baseKey.GetSubKeyNames().OrderByDescending(ParseVersion))
+            {
+                using var sub = baseKey.OpenSubKey(subName);
+                if (sub is null) continue;
+                var gsDll = sub.GetValue("GS_DLL") as string;
+                if (!string.IsNullOrWhiteSpace(gsDll))
+                {
+                    var binDir = Path.GetDirectoryName(gsDll);
+                    if (binDir is not null)
+                    {
+                        var exe = Path.Combine(binDir, "gswin64c.exe");
+                        if (File.Exists(exe)) return exe;
+                    }
+                }
+                var dir = sub.GetValue("") as string ?? sub.GetValue("InstallDir") as string;
+                if (!string.IsNullOrWhiteSpace(dir))
+                {
+                    var exe = Path.Combine(dir, "bin", "gswin64c.exe");
+                    if (File.Exists(exe)) return exe;
+                }
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    private static Version ParseVersion(string raw)
+    {
+        var clean = new string(raw.TakeWhile(c => char.IsDigit(c) || c == '.').ToArray()).Trim('.');
+        return Version.TryParse(clean, out var v) ? v : new Version(0, 0);
     }
 }

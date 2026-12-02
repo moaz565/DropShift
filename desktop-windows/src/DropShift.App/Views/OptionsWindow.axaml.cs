@@ -27,7 +27,15 @@ public partial class OptionsWindow : Window
             _ => $"{files.Length} files selected"
         };
 
-        _targets = FormatRouter.GetValidTargets(files);
+        _prefs = SettingsStore.Load();
+        var engines = new EngineManager(_prefs);
+        var gsAvailable = engines.ResolveGhostscript() is not null;
+
+        // pdf-compress is offered only when Ghostscript is detected (detect-only engine, never installed by DropShift).
+        // Without it the CLI route still fails with: "Install Ghostscript from ghostscript.com to enable PDF compression."
+        var allTargets = FormatRouter.GetValidTargets(files);
+        _targets = allTargets.Where(t => t.Id != "pdf-compress" || gsAvailable).ToList();
+
         FormatCombo.ItemsSource = _targets.Select(t => t.Label).ToList();
 
         BitrateCombo.ItemsSource = new[] { "128", "192", "256", "320" };
@@ -79,6 +87,22 @@ public partial class OptionsWindow : Window
         PdfDpiRow.IsVisible = id is "pdf-pages-png" or "pdf-pages-jpg";
         PageRangeRow.IsVisible = id == "pdf-extract";
         WatermarkRow.IsVisible = id == "pdf-watermark";
+
+        if (id == "pdf-compress")
+        {
+            var engines = new EngineManager(_prefs);
+            if (engines.ResolveGhostscript() is null)
+            {
+                StatusText.Text = "Install Ghostscript from ghostscript.com to enable PDF compression.";
+                ConvertButton.IsEnabled = false;
+            }
+            else
+            {
+                ConvertButton.IsEnabled = true;
+                if (string.IsNullOrWhiteSpace(StatusText.Text) || StatusText.Text.Contains("Ghostscript"))
+                    StatusText.Text = "";
+            }
+        }
     }
 
     private ConversionOptions BuildOptions()
