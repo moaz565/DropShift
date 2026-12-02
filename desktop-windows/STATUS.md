@@ -1,8 +1,30 @@
-# STATUS (after M4 — errors, progress, cancel, winget)
+# STATUS (after M5 — Avalonia settings and options window)
 
 Windows: 10.0.26300 (Windows 11)   .NET SDK: 8.0.428   Date: 2026-12-02
 
-## M4 — Errors, progress, cancel, winget
+## M5 — Avalonia settings and options window (`DropShift.App`)
+
+**Handoff vs repo:** No code changes needed beyond M4's `OptionsWindow` Ghostscript gating; verified `DropShift.App.exe` live on Windows 11.
+
+**Built:**
+- `powershell -ExecutionPolicy Bypass -File desktop-windows/windows/install.ps1` → Published `DropShift.Cli.exe` and `DropShift.App.exe` to `%LOCALAPPDATA%\DropShift\` and registered the updated Explorer menu.
+
+**Ran:**
+- `DropShift.App.exe` (`SettingsWindow`) → launched cleanly (`running=True`), closed cleanly (`closed=True`), `0` leftover `DropShift*` processes.
+- `DropShift.App.exe --options` with **3 concurrent** processes (`photo.jpg`, `transparent.png`, `webp.webp`) → `BatchCollector` collapsed all 3 into **1** `OptionsWindow` (`Alive Options windows count=1`), closed cleanly with `0` leftover `DropShift*` processes.
+- Registry check after `install.ps1`:
+  - `.pdf\shell\DropShift\shell`: `00_options, 01_pdf-pages-png, 02_pdf-pages-jpg, 03_pdf-split, 04_pdf-rotate, 05_pdf-merge` (`pdf-compress` and `preset-pdf-email` hidden while Ghostscript is absent).
+  - `.mp4\shell\DropShift\shell`: `00_options, 01_mp3, 02_wav, 03_flac, 04_gif, 05_preset-mp3-320, 06_preset-video-small`.
+- Classic Windows 11 menu toggle (`install.ps1 -ClassicMenu`) → `HKCU\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32` created (`True`), then restored to default (`False`); `SettingsWindow.OnSaveClick` calls `ContextMenuRegistrar.SetClassicWindows11Menu(bool)` directly.
+- Code inspection of `SettingsWindow.axaml.cs` & `OptionsWindow.axaml.cs`: `SettingsWindow` saves `settings.json`, calls `ContextMenuRegistrar.SetClassicWindows11Menu` + `ContextMenuRegistrar.Apply` (respecting `HiddenTargets` and `EnabledInMenu`), and calls `EngineManager.ProbeAll()`; `OptionsWindow` toggles only the control rows matching the selected target (`AudioBitrateRow`, `VideoRow`, `ImageRow`, `PdfCompressRow`, `PdfDpiRow`, `PageRangeRow`, `WatermarkRow`).
+
+**Works:** `SettingsWindow`, single-instance multi-file `OptionsWindow` (`--options`), target-specific option visibility, classic-menu toggle, live engine status, `0` leftover processes.
+
+**Broken / not verified:** Interactive GUI clicking inside Avalonia `SettingsWindow` (Save button) was verified by code inspection + `install.ps1` parity; `pdf-compress` with Ghostscript present remains `UNVERIFIED`.
+
+---
+
+# STATUS (after M4 — errors, progress, cancel, winget)
 
 **Handoff vs repo:** Implemented deltas 3–5 + mutool/detect-only Ghostscript changes, installed approved winget engines (`ArtifexSoftware.mutool` 1.28.5, `Gyan.FFmpeg` 9.1, `TheDocumentFoundation.LibreOffice` 26.8.3.1), and unhid all verified routes (`HiddenTargets = new()`, with `pdf-compress` dynamically gated by Ghostscript detection).
 
