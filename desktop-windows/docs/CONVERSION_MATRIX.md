@@ -26,7 +26,7 @@ Status: after M4 (2026-12-02). Verified = actually run on this Windows PC and th
 | ico | png/jpg/webp/ico/… | SkiaSharp | **yes** | multi-size 256..16, PNG payloads |
 | pdf | png/jpg/webp/… (images) | PdfSharpCore | **yes** | one image per A4 page (landscape if wide); N images in one invocation = ONE pdf |
 | pdf | md / html / txt | Edge headless | **yes** | fresh --user-data-dir, --no-pdf-header-footer; Arabic gets dir=auto |
-| pdf | docx | Mammoth → Edge headless | **yes** | basic layout only (no Office engine); tables + images preserved |
+| pdf | docx | Office COM → LibreOffice → Mammoth + Edge headless | **yes** | LibreOffice 26.8.3.1 verified on this PC; tables + images preserved; fallback chain works |
 | pdf | doc/rtf/odt/ppt/pptx/xls/xlsx | Office COM → LibreOffice | **yes** | verified with LibreOffice 26.8.3.1 (`presentation.pptx`, `spreadsheet.xlsx` → PDF) |
 | pdf-compress | pdf | Ghostscript (detect-only) | **UNVERIFIED** | not in `HiddenTargets`; shown only when Ghostscript is detected. Menu is built at `--install-menu` time, so re-run it after installing Ghostscript |
 | pdf-pages-png / pdf-pages-jpg | pdf | mutool (PNG); mutool PNG + SkiaSharp for JPG | **yes** | verified with mutool 1.28.5 on 1-page and 3-page PDFs (mutool has no JPG raster format, so JPG uses PNG→SkiaSharp) |

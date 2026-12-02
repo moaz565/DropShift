@@ -1,3 +1,30 @@
+# STATUS (post-M7 — docx → PDF engine verification & CONVERSION_MATRIX fix)
+
+Windows: 10.0.26300 (Windows 11)   .NET SDK: 8.0.428   Date: 2026-12-02
+
+## Feature 1 — docx → PDF verification (LibreOffice used, matrix corrected)
+
+**LibreOffice status:** Installed (26.8.3.1), detected, and **used** for docx → PDF on this PC.
+
+**Tested files:** `table-image.docx` (table + embedded image), `arabic.docx` (Arabic RTL + mixed English).
+
+**Results:**
+- `table-image.docx` → PDF: 1 page, table text extracted correctly ("Cell A1", "Cell B1", "Cell A2", "Cell B2"), 1 embedded image present (160×120 Flate), LibreOffice (headless) engine reported.
+  - First run: **5,396 ms** (cold LibreOffice start)
+  - Second run: **1,414 ms** (LibreOffice already running)
+- `arabic.docx` → PDF: 1 page, Arabic text correct and in reading order ("مرحبا بالعالم، هذا مستند اختبار باللغة العربية"), mixed English/Arabic preserved, LibreOffice (headless) engine reported.
+  - First run (warm): **1,419 ms**
+
+**Engine order confirmed:** Office COM → LibreOffice → Mammoth + Edge headless (fallback). Code already implements this; no changes needed.
+
+**CONVERSION_MATRIX.md updated:** Fixed row for `docx → pdf` to show correct engine order and verification status. No other rows were stale (the `doc/rtf/odt/ppt/pptx/xls/xlsx` row already correctly showed Office COM → LibreOffice).
+
+**Built & Tested:**
+- `dotnet build desktop-windows/DropShift.sln -c Release` → Build succeeded. 0 Warning(s) 0 Error(s).
+- `dotnet test desktop-windows/DropShift.sln -c Release --no-build` → Passed! **74/74** tests.
+
+---
+
 # STATUS (post-M7 — app icon)
 
 Windows: 10.0.26300 (Windows 11)   .NET SDK: 8.0.428   Date: 2026-12-02
