@@ -15,8 +15,8 @@ Explorer starts a small exe, it converts, it exits. Personal tool for one user o
 ```powershell
 powershell -ExecutionPolicy Bypass -File windows\install.ps1            # build, install to %LOCALAPPDATA%\DropShift, register the menu
 powershell -ExecutionPolicy Bypass -File windows\install.ps1 -ClassicMenu   # Windows 11: show the full classic menu (restarts Explorer)
-powershell -ExecutionPolicy Bypass -File windows\uninstall.ps1             # remove menu + program files, keep settings.json and logs
-powershell -ExecutionPolicy Bypass -File windows\uninstall.ps1 -RemoveData # complete removal: also delete settings.json and logs
+powershell -ExecutionPolicy Bypass -File windows\uninstall.ps1             # remove everything DropShift created (menu, program, logs, settings)
+powershell -ExecutionPolicy Bypass -File windows\uninstall.ps1 -KeepData   # same, but keep settings.json and logs
 powershell -ExecutionPolicy Bypass -File windows\uninstall.ps1 -WhatIf     # preview only
 ```
 On Windows 11 the entry is under **Show more options** unless you used `-ClassicMenu`.

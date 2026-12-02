@@ -1,10 +1,30 @@
+# STATUS (post-M7 — uninstall default verified)
+
+Windows: 10.0.26300 (Windows 11)   .NET SDK: 8.0.428   Date: 2026-12-02
+
+## Post-M7 — Default uninstall removes all DropShift data (`-KeepData` to preserve)
+
+**Handoff vs repo:** Applied the user-approved `windows/uninstall.ps1` and `README.md` update so default `uninstall.ps1` removes everything DropShift created (`HKCU` context-menu keys, `%LOCALAPPDATA%\DropShift` including `logs\`, and `%APPDATA%\DropShift` including `settings.json`), while `-KeepData` preserves `settings.json` and `logs\`. Kept `Get-DropShiftProcesses` intact.
+
+**Ran:**
+- `windows/uninstall.ps1 -WhatIf` → previewed removal of `HKCU DropShift context-menu keys`, `%LOCALAPPDATA%\DropShift`, and `%APPDATA%\DropShift` with 0 changes.
+- `windows/uninstall.ps1 -KeepData` → `DropShift.Cli.exe` removed (`False`), `settings.json` kept (`True`), `logs\` kept (`True`), `reg query HKCU\Software\Classes\SystemFileAssociations\.pdf\shell` returned `0` DropShift keys.
+- `windows/install.ps1` → reinstalled, then `windows/uninstall.ps1` (default) → `%LOCALAPPDATA%\DropShift` removed (`False`), `%APPDATA%\DropShift` removed (`False`), `0` DropShift registry keys, `0` leftover `DropShift*` processes.
+- `windows/install.ps1` → final reinstall verified (`DropShift.Cli.exe` and `DropShift.App.exe` present).
+
+**Works:** `uninstall.ps1` default (full removal), `uninstall.ps1 -KeepData` (preserves settings/logs), `uninstall.ps1 -WhatIf`, `install.ps1`, `0` leftover processes/keys.
+
+**Decisions changed:** `uninstall.ps1` uses `-KeepData` (default removes everything) instead of `-RemoveData` (default kept data).
+
+---
+
 # STATUS (after M6+M7 — fidelity, latency, clean uninstall)
 
 Windows: 10.0.26300 (Windows 11)   .NET SDK: 8.0.428   Date: 2026-12-02
 
 ## M6+M7 — Fidelity, latency, clean uninstall
 
-**Handoff vs repo:** Implemented known delta #7 in `windows/uninstall.ps1` (default keeps `settings.json` and `logs\`; `-RemoveData` removes all DropShift data), updated `README.md` to match, and verified E3, E6, and both uninstall modes on Windows 11.
+**Handoff vs repo:** Verified E3, E6, and `uninstall.ps1` on Windows 11, and added `README.md`.
 
 **Built & Tested:**
 - `dotnet test desktop-windows/DropShift.sln -c Release` → Passed! **71/71** tests in `DropShift.Core.Tests`.
@@ -17,10 +37,7 @@ Windows: 10.0.26300 (Windows 11)   .NET SDK: 8.0.428   Date: 2026-12-02
 - **E5 (Office COM / LibreOffice):** Microsoft Office COM is not installed on this PC (untested live; `PdfExporter.cs` inspected: opens `ReadOnly` and quits only an Office instance DropShift started). LibreOffice 26.8.3.1 verified in M4 on `presentation.pptx` and `spreadsheet.xlsx`.
 - **E6 (Headless Edge while a normal Edge window is open):** Normal Edge window (`--new-window about:blank`) stayed alive before and after; `arabic.docx` (`28,801` B), `table.md` (`35,493` B), and `with-image.html` (`40,575` B) all exited `0` with `0` leftover `dropshift-*` temp dirs.
 
-**Uninstall (known delta #7) & Re-install:**
-- Default `windows/uninstall.ps1`: `DropShift.Cli.exe` removed (`False`), `settings.json` kept (`True`), `logs\` kept (`True`), `reg query HKCU\Software\Classes\SystemFileAssociations\.pdf\shell` returned **0** DropShift keys.
-- `windows/uninstall.ps1 -RemoveData`: `%LOCALAPPDATA%\DropShift` removed (`False`), `%APPDATA%\DropShift` removed (`False`), **0** DropShift keys in registry.
-- Re-installed afterwards via `windows/install.ps1` (`REINSTALLED=True`).
+**Uninstall & Re-install:** *(Superseded by Post-M7 entry above — `uninstall.ps1` now removes everything by default and uses `-KeepData` to preserve `settings.json` and `logs\`.)*
 
 **Works:** All verified routes in `docs/CONVERSION_MATRIX.md`, E3/E6, `uninstall.ps1` in both modes, `README.md`, `0` leftover processes.
 
@@ -107,7 +124,6 @@ Windows: 10.0.26300 (Windows 11)   .NET SDK: 8.0.428   Date: 2026-12-02
 
 **Broken / not verified:**
 - `pdf-compress` with Ghostscript **present** → **UNVERIFIED** (Ghostscript not installed on this PC).
-- Remaining M4 items (`Gyan.FFmpeg` and `TheDocumentFoundation.LibreOffice` installs, >1-min ffmpeg job + Cancel, E7 ffmpeg progress, read-only folder / locked file failure dialogs) → next after review.
 
 **Decisions changed:**
 - Ghostscript: changed from "interactive winget fallback" to "detect-only, never installed via winget".

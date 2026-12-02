@@ -1,9 +1,9 @@
 <#
   Removes DropShift for the CURRENT USER (no admin needed).
 
-    .\uninstall.ps1                 Default: removes DropShift's registry entries and installed binaries/caches,
-                                    while keeping settings.json (%APPDATA%\DropShift) and logs\.
-    .\uninstall.ps1 -RemoveData     Complete removal: also deletes settings.json and logs\.
+    .\uninstall.ps1                 Default (user decision): COMPLETE removal. Registry entries, program files, caches,
+                                    logs and settings.json (%APPDATA%\DropShift). Nothing of DropShift is left.
+    .\uninstall.ps1 -KeepData       Same, but keep settings.json and the logs\ folder.
     .\uninstall.ps1 -ClassicMenuOff also restore the default Windows 11 right-click menu (restarts Explorer).
     .\uninstall.ps1 -WhatIf         show what would be deleted, change nothing.
 
@@ -11,7 +11,7 @@
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
-    [switch]$RemoveData,
+    [switch]$KeepData,
     [switch]$ClassicMenuOff
 )
 $ErrorActionPreference = "Stop"
@@ -60,7 +60,7 @@ if (Test-Path $cli) {
 
 # 3. Remove files.
 if (Test-Path $InstallDir) {
-    if ($RemoveData) {
+    if (-not $KeepData) {
         if ($PSCmdlet.ShouldProcess($InstallDir, "Delete folder and everything in it")) {
             Remove-Item -Recurse -Force $InstallDir
         }
@@ -76,15 +76,15 @@ if (Test-Path $InstallDir) {
     }
 }
 
-if ($RemoveData -and (Test-Path $SettingsDir)) {
+if ((-not $KeepData) -and (Test-Path $SettingsDir)) {
     if ($PSCmdlet.ShouldProcess($SettingsDir, "Delete folder and everything in it")) {
         Remove-Item -Recurse -Force $SettingsDir
     }
 }
 
 Write-Host "DropShift removed."
-if (-not $RemoveData) {
-    Write-Host "Kept: $SettingsDir (settings.json) and $InstallDir\logs. Pass -RemoveData to delete them too."
+if ($KeepData) {
+    Write-Host "Kept: $SettingsDir (settings.json) and $InstallDir\logs."
 }
 
 # Things DropShift does NOT remove (it did not install them as part of itself):
