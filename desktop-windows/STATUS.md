@@ -1,8 +1,36 @@
-# STATUS (after M5 — Avalonia settings and options window)
+# STATUS (after M6+M7 — fidelity, latency, clean uninstall)
 
 Windows: 10.0.26300 (Windows 11)   .NET SDK: 8.0.428   Date: 2026-12-02
 
-## M5 — Avalonia settings and options window (`DropShift.App`)
+## M6+M7 — Fidelity, latency, clean uninstall
+
+**Handoff vs repo:** Implemented known delta #7 in `windows/uninstall.ps1` (default keeps `settings.json` and `logs\`; `-RemoveData` removes all DropShift data), updated `README.md` to match, and verified E3, E6, and both uninstall modes on Windows 11.
+
+**Built & Tested:**
+- `dotnet test desktop-windows/DropShift.sln -c Release` → Passed! **71/71** tests in `DropShift.Core.Tests`.
+
+**Experiments:**
+- **E3 (Start-up latency, 3 runs of `--to png photo.jpg` including 400 ms `BatchCollector`):**
+  - `framework-dependent`: **12.9 MB**, `[1308, 1168, 1024]` ms (avg **1,167 ms**) — kept as default.
+  - `ReadyToRun`: **25.2 MB**, `[1087, 1129, 1014]` ms (avg **1,077 ms**).
+  - `SelfContained`: **151.1 MB**, `[6189, 3536, 1018]` ms (avg **3,581 ms**).
+- **E5 (Office COM / LibreOffice):** Microsoft Office COM is not installed on this PC (untested live; `PdfExporter.cs` inspected: opens `ReadOnly` and quits only an Office instance DropShift started). LibreOffice 26.8.3.1 verified in M4 on `presentation.pptx` and `spreadsheet.xlsx`.
+- **E6 (Headless Edge while a normal Edge window is open):** Normal Edge window (`--new-window about:blank`) stayed alive before and after; `arabic.docx` (`28,801` B), `table.md` (`35,493` B), and `with-image.html` (`40,575` B) all exited `0` with `0` leftover `dropshift-*` temp dirs.
+
+**Uninstall (known delta #7) & Re-install:**
+- Default `windows/uninstall.ps1`: `DropShift.Cli.exe` removed (`False`), `settings.json` kept (`True`), `logs\` kept (`True`), `reg query HKCU\Software\Classes\SystemFileAssociations\.pdf\shell` returned **0** DropShift keys.
+- `windows/uninstall.ps1 -RemoveData`: `%LOCALAPPDATA%\DropShift` removed (`False`), `%APPDATA%\DropShift` removed (`False`), **0** DropShift keys in registry.
+- Re-installed afterwards via `windows/install.ps1` (`REINSTALLED=True`).
+
+**Works:** All verified routes in `docs/CONVERSION_MATRIX.md`, E3/E6, `uninstall.ps1` in both modes, `README.md`, `0` leftover processes.
+
+**Broken / not verified:**
+- `pdf-compress` with Ghostscript present (`UNVERIFIED` — Ghostscript not installed on this PC).
+- Live MS Office COM with Mark-of-the-Web / already-open Word/PowerPoint (`UNVERIFIED` — MS Office not installed on this PC).
+
+---
+
+# STATUS (after M5 — Avalonia settings and options window)
 
 **Handoff vs repo:** No code changes needed beyond M4's `OptionsWindow` Ghostscript gating; verified `DropShift.App.exe` live on Windows 11.
 
