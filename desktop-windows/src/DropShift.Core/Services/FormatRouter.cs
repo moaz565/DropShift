@@ -63,6 +63,7 @@ public static class FormatRouter
         new("pdf-rotate", "Rotate 90° clockwise", "pdf", Pdf) { Suffix = "-rotated" },
         new("pdf-extract", "Extract pages…", "pdf", Pdf) { Suffix = "-extract", OptionsOnly = true },
         new("pdf-watermark", "Add text watermark…", "pdf", Pdf) { Suffix = "-watermarked", OptionsOnly = true },
+        new("pdf-text", "PDF to text (.txt)", "txt", Pdf),
         new("pdf-merge", "Merge selected PDFs", "pdf", Pdf) { Suffix = "-merged" },
         new("docx-md", "Markdown (.md)", "md", Off) { OnlyExtensions = new[] { "docx" } },
         new("docx-html", "Clean HTML", "html", Off) { OnlyExtensions = new[] { "docx" } },

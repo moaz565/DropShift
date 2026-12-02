@@ -179,6 +179,30 @@ public sealed class ConversionEngine
                 return $"Ghostscript (/{preset})";
             }
 
+            case "pdf-text":
+            {
+                var mutool = _engines.RequireMutool();
+                var fullInput = Path.GetFullPath(primary);
+                if (!File.Exists(fullInput))
+                    throw new FileNotFoundException($"Input file not found: {fullInput}", fullInput);
+                report(null, "Extracting text");
+                await RunToolAsync(mutool, new[]
+                {
+                    "draw", "-q", "-F", "text", "-o", tmp, fullInput
+                }, ct);
+                // Check if any actual text was extracted (not just page markers)
+                var text = await File.ReadAllTextAsync(tmp, ct);
+                var hasText = text.Split('\n').Any(line => !string.IsNullOrWhiteSpace(line) && !line.StartsWith("page ", StringComparison.OrdinalIgnoreCase));
+                if (!hasText)
+                {
+                    try { File.Delete(tmp); } catch { }
+                    throw new InvalidOperationException("No text found. This PDF looks scanned; OCR is not supported.");
+                }
+                // Ensure UTF-8 with BOM so Notepad shows Arabic correctly
+                await File.WriteAllTextAsync(tmp, text, new System.Text.UTF8Encoding(true), ct);
+                return "mutool (text)";
+            }
+
             case "pdf-pages-png": case "pdf-pages-jpg":
                 return await RasterizePdfAsync(primary, tmp, id == "pdf-pages-png", o, report, ct);
 

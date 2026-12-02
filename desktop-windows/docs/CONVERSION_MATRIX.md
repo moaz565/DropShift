@@ -35,6 +35,7 @@ Status: after M4 (2026-12-02). Verified = actually run on this Windows PC and th
 | pdf-rotate | pdf | PdfSharpCore | **yes** | 90° steps |
 | pdf-extract | pdf | PdfSharpCore | **yes** | page range via options window; CLI default = all pages |
 | pdf-watermark | pdf | PdfSharpCore | **yes** | engine test with real text; needs font resolver (set); CLI without text fails with a clear message |
+| pdf-text | pdf | mutool (draw -F text) | **yes** | verified with mutool 1.28.5 on 1-page, 3-page, Arabic, and scanned PDFs; UTF-8 BOM output; scanned PDFs fail with clear message |
 | mp3 / wav / flac | video/audio | ffmpeg | **yes** | verified with FFmpeg 9.1 (`sample70.mp4` → mp3, `sample.mp3` → wav, `sample.wav` → flac) |
 | mp4-compressed | video | ffmpeg | **yes** | verified with FFmpeg 9.1 (`sample70.mp4` → `sample70-compressed.mp4`); E7 progress + Cancel verified |
 | gif (animated) | video | ffmpeg | **yes** | verified with FFmpeg 9.1 (`sample70.mp4` → `sample70.gif`); GIF as INPUT image untested |

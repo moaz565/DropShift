@@ -1,3 +1,37 @@
+# STATUS (post-M7 — Feature 2: pdf-text target added)
+
+Windows: 10.0.26300 (Windows 11)   .NET SDK: 8.0.428   Date: 2026-12-02
+
+## Feature 2 — New target "pdf-text" (PDF to plain text)
+
+**Engine:** mutool (`mutool draw -F text -o out.txt in.pdf`) — already installed (1.28.5).
+
+**Implemented:**
+- Added `pdf-text` target to `FormatRouter.Targets` (label: "PDF to text (.txt)", output: `.txt`, no suffix).
+- Added `DispatchAsync` case in `ConversionEngine`:
+  - Uses `ArgumentList`, writes to temp file, moves into place per conflict policy.
+  - Saves as **UTF-8 with BOM** so Notepad shows Arabic correctly.
+  - Detects scanned/image-only PDFs: if output contains only page markers + whitespace, fails with clear message: "No text found. This PDF looks scanned; OCR is not supported."
+  - Missing mutool triggers existing winget Yes/No prompt.
+- Menu: automatically appears for `.pdf` files via `ContextMenuRegistrar` (uses `FormatRouter.GetValidTargets`).
+- `CONVERSION_MATRIX.md` updated with new row.
+
+**Tested:**
+| Input | Result |
+|-------|--------|
+| `simple-3pages.pdf` (3 pages, text) | **OK** — 3 pages extracted in order, page markers preserved, 74 ms |
+| `arabic-from-docx.pdf` (LibreOffice-generated, Arabic + English) | **OK** — Arabic text correct (RTL order), mixed English preserved, UTF-8 BOM confirmed (`EF BB BF`) |
+| `scanned-like-large.pdf` (image-only, 9 MB) | **FAIL (expected)** — "No text found. This PDF looks scanned; OCR is not supported." |
+
+**Build & Test:**
+- `dotnet build desktop-windows/DropShift.sln -c Release` → Build succeeded. 0 Warning(s) 0 Error(s).
+- `dotnet test desktop-windows/DropShift.sln -c Release --no-build` → Passed! **74/74** tests.
+- `--install-menu --dry-run` → Summary: 38 extensions, 46 key trees to delete, 4 values to delete, **471 keys to create**, **809 values to create** (new target adds keys for `.pdf`).
+
+**UNVERIFIED:** Real Explorer right-click menu test (needs `install.ps1` re-run — requires approval).
+
+---
+
 # STATUS (post-M7 — docx → PDF engine verification & CONVERSION_MATRIX fix)
 
 Windows: 10.0.26300 (Windows 11)   .NET SDK: 8.0.428   Date: 2026-12-02
