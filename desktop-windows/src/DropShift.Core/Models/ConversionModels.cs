@@ -86,7 +86,7 @@ public sealed record UserPreferences
     public int BatchWindowMs { get; init; } = 400;               // how long the first process waits for sibling processes
     public int ShowProgressAfterMs { get; init; } = 600;         // quick jobs never show a window
     public int AutoCloseResultSeconds { get; init; } = 2;        // 0 = close immediately when done
-    public string MultiSelectModel { get; init; } = "Document";  // Document | Player (see handoff, experiment E1)
+    public string MultiSelectModel { get; init; } = "Player";   // Document | Player (see handoff, experiment E1)
     public string FfmpegPath { get; init; } = "";                // optional manual overrides
     public string GhostscriptPath { get; init; } = "";
     public string LibreOfficePath { get; init; } = "";
