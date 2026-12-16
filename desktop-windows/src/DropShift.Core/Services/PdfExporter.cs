@@ -140,14 +140,16 @@ public sealed class PdfExporter
     private static async Task ExportWithLibreOfficeAsync(string soffice, string input, string outPdf, CancellationToken ct)
     {
         // LibreOffice always names the file <input stem>.pdf, so convert into a temp dir and move the result.
+        // Use a per-invocation profile dir so concurrent conversions never collide on the profile lockfile.
         var tempDir = Path.Combine(Path.GetTempPath(), "dropshift-lo-" + Guid.NewGuid().ToString("N"));
+        var profileDir = Path.Combine(tempDir, "profile");
         Directory.CreateDirectory(tempDir);
-        Directory.CreateDirectory(AppPaths.LibreOfficeProfile);
+        Directory.CreateDirectory(profileDir);
         try
         {
             var res = await ProcessRunner.RunAsync(soffice, new[]
             {
-                "-env:UserInstallation=" + new Uri(AppPaths.LibreOfficeProfile).AbsoluteUri,
+                "-env:UserInstallation=" + new Uri(profileDir).AbsoluteUri,
                 "--headless", "--norestore", "--convert-to", "pdf", "--outdir", tempDir, input
             }, ct);
             var produced = Path.Combine(tempDir, Path.GetFileNameWithoutExtension(input) + ".pdf");
