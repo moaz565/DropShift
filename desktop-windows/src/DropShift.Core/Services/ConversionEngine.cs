@@ -93,6 +93,9 @@ public sealed class ConversionEngine
             originalBytes = files.Sum(f => new FileInfo(f).Length);
             Report(null, "Starting");
 
+            if (target.Id == "pdf-md")
+                return await RunPdfMdAsync(primary, originalBytes, options, prefs, Report, sw, ct);
+
             var suffix = string.IsNullOrEmpty(options.OutputSuffix) ? target.Suffix : options.OutputSuffix;
             var outPath = FormatRouter.ResolveOutputPath(primary, target.OutputExt, suffix, options.ConflictPolicy, prefs.OutputLocation, prefs.CustomOutputFolder);
 
@@ -297,6 +300,115 @@ public sealed class ConversionEngine
             return png ? $"mutool ({dpi} DPI)" : $"mutool + SkiaSharp ({dpi} DPI)";
         }
         finally { try { Directory.Delete(tempDir, true); } catch { } }
+    }
+
+    // ---------------- PDF to Markdown (PyMuPDF4LLM, detect-only) ----------------
+    private async Task<ConversionResult> RunPdfMdAsync(
+        string input, long originalBytes, ConversionOptions o, UserPreferences prefs,
+        Action<double?, string> report, Stopwatch sw, CancellationToken ct)
+    {
+        var python = _engines.RequirePdfMdPython();
+        var fullInput = Path.GetFullPath(input);
+        if (!File.Exists(fullInput))
+            throw new FileNotFoundException($"Input file not found: {fullInput}", fullInput);
+
+        var sourceDir = Path.GetDirectoryName(fullInput) ?? Environment.CurrentDirectory;
+        var baseOutDir = prefs.OutputLocation switch
+        {
+            OutputLocationMode.ConvertedSubfolder => Path.Combine(sourceDir, "converted"),
+            OutputLocationMode.CustomFolder when !string.IsNullOrWhiteSpace(prefs.CustomOutputFolder) => prefs.CustomOutputFolder,
+            _ => sourceDir
+        };
+        Directory.CreateDirectory(baseOutDir);
+
+        var stem = Path.GetFileNameWithoutExtension(fullInput);
+        var suffix = string.IsNullOrEmpty(o.OutputSuffix) ? "_for_ai" : o.OutputSuffix;
+        var targetDir = Path.Combine(baseOutDir, stem + suffix);
+
+        if (Directory.Exists(targetDir))
+        {
+            if (o.ConflictPolicy == ConflictPolicy.Skip)
+                return new ConversionResult(true, targetDir, "Skipped (already exists)", originalBytes, 0, sw.ElapsedMilliseconds);
+            if (o.ConflictPolicy == ConflictPolicy.Rename)
+            {
+                int i = 1;
+                string candidate;
+                do { candidate = Path.Combine(baseOutDir, $"{stem}{suffix} ({i++})"); }
+                while (Directory.Exists(candidate));
+                targetDir = candidate;
+            }
+        }
+
+        var workDir = Path.Combine(Path.GetTempPath(), "dropshift-pdfmd-" + Guid.NewGuid().ToString("N"));
+        var outTmpDir = Path.Combine(workDir, "out");
+        Directory.CreateDirectory(outTmpDir);
+        var scriptPath = Path.Combine(workDir, "pdf_to_md.py");
+
+        try
+        {
+            using (var resStream = typeof(ConversionEngine).Assembly.GetManifestResourceStream("DropShift.Core.Assets.pdf_to_md.py")
+                ?? throw new InvalidOperationException("Embedded pdf_to_md.py resource not found."))
+            using (var fs = File.Create(scriptPath))
+                await resStream.CopyToAsync(fs, ct);
+
+            var dpi = o.PdfDpi > 0 ? o.PdfDpi : 150;
+            using var timeoutCts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
+
+            var imageCount = 0;
+            string? lastError = null;
+            var args = new[]
+            {
+                scriptPath, fullInput, outTmpDir,
+                "--dpi", dpi.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            };
+
+            ProcessResult res;
+            try
+            {
+                res = await ProcessRunner.RunAsync(python, args, linkedCts.Token, line =>
+                {
+                    if (line.StartsWith("PROGRESS:", StringComparison.Ordinal))
+                        report(null, line["PROGRESS:".Length..].Trim());
+                    else if (line.StartsWith("ERROR:", StringComparison.Ordinal))
+                        lastError = line["ERROR:".Length..].Trim();
+                    else if (line.StartsWith("RESULT:", StringComparison.Ordinal))
+                    {
+                        try
+                        {
+                            using var doc = System.Text.Json.JsonDocument.Parse(line["RESULT:".Length..]);
+                            if (doc.RootElement.TryGetProperty("images", out var imgEl))
+                                imageCount = imgEl.GetInt32();
+                        }
+                        catch { }
+                    }
+                });
+            }
+            catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !ct.IsCancellationRequested)
+            {
+                throw new TimeoutException("PDF to Markdown conversion timed out after 5 minutes.");
+            }
+
+            if (res.ExitCode != 0)
+                throw new InvalidOperationException(lastError ?? $"pdf_to_md.py exited with {res.ExitCode}:\n{res.Tail}");
+
+            Directory.CreateDirectory(targetDir);
+            long totalBytes = 0;
+            foreach (var srcFile in Directory.EnumerateFiles(outTmpDir))
+            {
+                var dstFile = Path.Combine(targetDir, Path.GetFileName(srcFile));
+                if (File.Exists(dstFile) && o.ConflictPolicy == ConflictPolicy.Skip) continue;
+                File.Move(srcFile, dstFile, overwrite: true);
+                totalBytes += new FileInfo(dstFile).Length;
+            }
+
+            Log.Info($"OK  pdf-md  {Path.GetFileName(fullInput)}  ->  {targetDir}  [PyMuPDF4LLM ({imageCount} images)] {sw.ElapsedMilliseconds} ms");
+            return new ConversionResult(true, targetDir, $"PyMuPDF4LLM ({dpi} DPI)", originalBytes, totalBytes, sw.ElapsedMilliseconds, ImageCount: imageCount);
+        }
+        finally
+        {
+            try { if (Directory.Exists(workDir)) Directory.Delete(workDir, true); } catch { }
+        }
     }
 
     private static async Task RunToolAsync(string exe, IEnumerable<string> args, CancellationToken ct)

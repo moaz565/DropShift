@@ -41,6 +41,7 @@ public sealed class EngineManager
         Status("ffmpeg", "FFmpeg (audio/video)", ResolveFfmpeg(), "winget install --id Gyan.FFmpeg -e"),
         Status("mutool", "MuPDF mutool (PDF pages to PNG/JPG)", ResolveMutool(), "winget install --id ArtifexSoftware.mutool -e"),
         Status("ghostscript", "Ghostscript (optional, PDF compress)", ResolveGhostscript(), "Install from ghostscript.com (optional, for PDF compress)"),
+        Status("pymupdf4llm", "Python + PyMuPDF4LLM (optional, PDF to Markdown)", ResolvePdfMdPython(), "Install Python and run: pip install pymupdf4llm"),
         Status("libreoffice", "LibreOffice (Office to PDF)", ResolveLibreOffice(), "winget install --id TheDocumentFoundation.LibreOffice -e"),
         Status("browser", "Edge / Chrome (HTML, Markdown, DOCX to PDF)", ResolveBrowser(), "Edge ships with Windows"),
         Status("msoffice", "Microsoft Office (Word / PowerPoint / Excel)", IsComInstalled("Word.Application") ? "COM" : null, "optional"),
@@ -94,6 +95,52 @@ public sealed class EngineManager
     public string RequireMutool() => ResolveMutool() ?? throw new EngineMissingException("mutool", "MuPDF (mutool)", "ArtifexSoftware.mutool");
     public string RequireGhostscript() => ResolveGhostscript()
         ?? throw new InvalidOperationException("Install Ghostscript from ghostscript.com to enable PDF compression.");
+
+    /// <summary>
+    /// Detect-only probe for a Python executable that already has <c>pymupdf4llm</c> installed.
+    /// DropShift never installs Python or pip packages.
+    /// </summary>
+    public string? ResolvePdfMdPython()
+    {
+        var candidates = new List<string>();
+        if (!string.IsNullOrWhiteSpace(_prefs.PdfMdPythonPath) && File.Exists(_prefs.PdfMdPythonPath))
+            candidates.Add(_prefs.PdfMdPythonPath);
+        var onPath = FindOnPath("python.exe");
+        if (onPath is not null) candidates.Add(onPath);
+        var py3 = FindOnPath("python3.exe");
+        if (py3 is not null) candidates.Add(py3);
+
+        foreach (var py in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (HasPyMuPdf4Llm(py)) return py;
+        }
+        return null;
+    }
+
+    public string RequirePdfMdPython() => ResolvePdfMdPython()
+        ?? throw new InvalidOperationException("Install Python and pymupdf4llm (pip install pymupdf4llm) to enable PDF to Markdown.");
+
+    private static bool HasPyMuPdf4Llm(string pythonExe)
+    {
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = pythonExe,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            };
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add("import pymupdf4llm");
+            using var p = System.Diagnostics.Process.Start(psi);
+            if (p is null) return false;
+            if (!p.WaitForExit(10000)) { try { p.Kill(entireProcessTree: true); } catch { } return false; }
+            return p.ExitCode == 0;
+        }
+        catch { return false; }
+    }
 
     private static readonly TimeSpan DefaultWingetTimeout = TimeSpan.FromMinutes(10);
 

@@ -90,6 +90,7 @@ public sealed record UserPreferences
     public string FfmpegPath { get; init; } = "";                // optional manual overrides
     public string GhostscriptPath { get; init; } = "";
     public string LibreOfficePath { get; init; } = "";
+    public string PdfMdPythonPath { get; init; } = "";           // optional manual override for python.exe with pymupdf4llm
     public Dictionary<string, ConversionOptions> LastOptionsByTarget { get; init; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
@@ -101,7 +102,8 @@ public sealed record ConversionResult(
     long OutputBytes,
     long ElapsedMs,
     string? ErrorMessage = null,
-    string? MissingEngineId = null);
+    string? MissingEngineId = null,
+    int ImageCount = 0);
 
 public sealed record ConversionProgress(
     int FileIndex,

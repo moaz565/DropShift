@@ -133,6 +133,18 @@ internal static class Program
             Ui.Error(ConversionEngine.FormatFailureSummary(results, Log.CurrentFile));
             return 1;
         }
+        if (target == "pdf-md" && !a.Quiet)
+        {
+            var ok = results.FirstOrDefault(r => r.Success && Directory.Exists(r.OutputPath));
+            if (ok is not null)
+            {
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{ok.OutputPath}\"") { UseShellExecute = true }); } catch { }
+                var totalImgs = results.Where(r => r.Success).Sum(r => r.ImageCount);
+                var msg = $"Saved Markdown + {totalImgs} {(totalImgs == 1 ? "diagram image" : "diagram images")} to:\n{ok.OutputPath}";
+                if (totalImgs > 15) msg += "\n\nWarning: More than 15 images were saved. Check the folder before attaching everything to an AI chat.";
+                Ui.Info(msg);
+            }
+        }
         return 0;
     }
 

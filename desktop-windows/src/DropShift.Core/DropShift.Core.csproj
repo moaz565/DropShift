@@ -2,6 +2,9 @@
   <!-- Versions are starting points: if restore complains, bump to latest stable.
        Keep SkiaSharp equal to the version Avalonia.Skia pulls in (2.88.x for Avalonia 11.1/11.2). -->
   <ItemGroup>
+    <EmbeddedResource Include="Assets\pdf_to_md.py" LogicalName="DropShift.Core.Assets.pdf_to_md.py" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="Mammoth" Version="1.13.0" />
     <PackageReference Include="Markdig" Version="0.37.0" />
     <PackageReference Include="PdfSharpCore" Version="1.3.65" />

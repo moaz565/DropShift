@@ -120,9 +120,13 @@ public static class ContextMenuRegistrar
         var app = AppPaths.AppExe;
         var isPlayer = prefs.MultiSelectModel.Equals("Player", StringComparison.OrdinalIgnoreCase);
 
-        var gsAvailable = new EngineManager(prefs).ResolveGhostscript() is not null;
+        var engines = new EngineManager(prefs);
+        var gsAvailable = engines.ResolveGhostscript() is not null;
+        var pdfMdAvailable = engines.ResolvePdfMdPython() is not null;
         bool IsTargetHidden(string targetId) =>
-            prefs.HiddenTargets.Contains(targetId) || (targetId == "pdf-compress" && !gsAvailable);
+            prefs.HiddenTargets.Contains(targetId)
+            || (targetId == "pdf-compress" && !gsAvailable)
+            || (targetId == "pdf-md" && !pdfMdAvailable);
 
         void AddMenuTree(string parentKey, string probe, FileCategory category, bool excludeSameFormat)
         {

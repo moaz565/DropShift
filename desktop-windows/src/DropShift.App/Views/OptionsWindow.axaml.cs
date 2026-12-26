@@ -30,11 +30,13 @@ public partial class OptionsWindow : Window
         _prefs = SettingsStore.Load();
         var engines = new EngineManager(_prefs);
         var gsAvailable = engines.ResolveGhostscript() is not null;
+        var pdfMdAvailable = engines.ResolvePdfMdPython() is not null;
 
-        // pdf-compress is offered only when Ghostscript is detected (detect-only engine, never installed by DropShift).
-        // Without it the CLI route still fails with: "Install Ghostscript from ghostscript.com to enable PDF compression."
+        // pdf-compress and pdf-md are offered only when their detect-only engines are installed.
         var allTargets = FormatRouter.GetValidTargets(files);
-        _targets = allTargets.Where(t => t.Id != "pdf-compress" || gsAvailable).ToList();
+        _targets = allTargets.Where(t =>
+            (t.Id != "pdf-compress" || gsAvailable) &&
+            (t.Id != "pdf-md" || pdfMdAvailable)).ToList();
 
         FormatCombo.ItemsSource = _targets.Select(t => t.Label).ToList();
 

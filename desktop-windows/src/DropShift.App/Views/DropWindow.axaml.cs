@@ -178,8 +178,12 @@ public partial class DropWindow : Window
         }
 
         var prevTarget = CurrentTarget;
-        var gsAvailable = new EngineManager(_prefs).ResolveGhostscript() is not null;
-        _targets = FormatRouter.GetValidTargets(_files).Where(t => t.Id != "pdf-compress" || gsAvailable).ToList();
+        var engines = new EngineManager(_prefs);
+        var gsAvailable = engines.ResolveGhostscript() is not null;
+        var pdfMdAvailable = engines.ResolvePdfMdPython() is not null;
+        _targets = FormatRouter.GetValidTargets(_files).Where(t =>
+            (t.Id != "pdf-compress" || gsAvailable) &&
+            (t.Id != "pdf-md" || pdfMdAvailable)).ToList();
         FormatCombo.ItemsSource = _targets.Select(t => t.Label).ToList();
 
         if (_targets.Count > 0)

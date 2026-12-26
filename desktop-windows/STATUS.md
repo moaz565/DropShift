@@ -28,7 +28,7 @@ Windows: 10.0.26300 (Windows 11)   .NET SDK: 8.0.428   Date: 2026-12-02
 - `dotnet test desktop-windows/DropShift.sln -c Release --no-build` → Passed! **74/74** tests.
 - `--install-menu --dry-run` → Summary: 38 extensions, 46 key trees to delete, 4 values to delete, **471 keys to create**, **809 values to create** (new target adds keys for `.pdf`).
 
-**UNVERIFIED:** Real Explorer right-click menu test (needs `install.ps1` re-run — requires approval).
+**VERIFIED:** `install.ps1` re-run completed; registry shows `05_pdf-text` under `HKCU\Software\Classes\SystemFileAssociations\.pdf\shell\DropShift\shell`; installed CLI converts `simple-3pages.pdf` (78 ms) and fails scanned PDF with correct message.
 
 ---
 
@@ -56,6 +56,42 @@ Windows: 10.0.26300 (Windows 11)   .NET SDK: 8.0.428   Date: 2026-12-02
 **Built & Tested:**
 - `dotnet build desktop-windows/DropShift.sln -c Release` → Build succeeded. 0 Warning(s) 0 Error(s).
 - `dotnet test desktop-windows/DropShift.sln -c Release --no-build` → Passed! **74/74** tests.
+
+---
+
+# STATUS (Part 2 + Part 3 ready for review; Part 1 Step A awaiting pymupdf4llm install approval)
+
+Windows: 10.0.26300 (Windows 11)   .NET SDK: 8.0.428   Date: 2026-12-26
+
+## Part 1 Step B — PDF to Markdown (`pdf-md`, detect-only `PyMuPDF4LLM`)
+- **Added (uncommitted, awaiting review):**
+  - `src/DropShift.Core/Assets/pdf_to_md.py` (embedded as `<EmbeddedResource>` in `DropShift.Core.csproj` so `PublishSingleFile` works with zero loose files).
+  - `EngineManager.ResolvePdfMdPython()` / `RequirePdfMdPython()` (detect-only; never installs Python or pip packages; supports optional `UserPreferences.PdfMdPythonPath`).
+  - `FormatRouter` target `pdf-md` (`"PDF to Markdown (.md + diagrams)"`, suffix `_for_ai`), hidden in `ContextMenuRegistrar`, `OptionsWindow`, and `DropWindow` when `pymupdf4llm` is not detected.
+  - `ConversionEngine.RunPdfMdAsync`: writes UTF-8 `<stem>.md` + flat `page-XX-fig-Y.png` images into `<stem>_for_ai`, prepends attachment instruction when images exist, filters exact duplicates (SHA-256 `≥ 3` occurrences) and tiny/thin strips (`w < 80` or `h < 60`), removes dropped links from `.md`, falls back to full-page `page-XX-full.png` when non-duplicate non-strip crops on a page were dropped as tiny (caught **page 18** with **0** extra false positives), fails cleanly on scanned PDFs, supports progress (`PROGRESS:`), Cancel (no partial folder), 5-min timeout, and `Rename`/`Overwrite`/`Skip` without deleting unrelated user files.
+  - `DropShift.Cli/Program.cs`: opens `<stem>_for_ai` in Explorer on completion and shows image count (warns if `> 15`).
+- **Built & Tested:**
+  - `dotnet build desktop-windows/DropShift.sln -c Release` → `0` warnings, `0` errors.
+  - `dotnet test desktop-windows/DropShift.sln -c Release --no-build` → **76/76 passed** (incl. new `PdfMdTests`: Lecture 3 end-to-end with 12 images + `page-18-full.png`, `Rename` preserving `keep-me.txt`, Cancel leaving no partial folder, scanned PDF rejection, and hiding `pdf-md` when `pymupdf4llm` is absent).
+- **Verified `Lecture-03-Slides.pdf` image sizes (150 DPI, all razor-sharp & readable, ~7,800 total Markdown tokens vs ~60,606 PDF tokens — ~87% saved, rough estimate):** `page-08-fig-1.png` (`833×280`), `page-12-fig-1.png` (`570×96`), `page-12-fig-2.png` (`547×101`), `page-15-fig-1.png` (`322×203`), `page-18-full.png` (`945×532`, fallback), `page-22-fig-1.png` (`191×133`), `page-26-fig-1.png` (`345×153`), `page-31-fig-1.png` (`522×309`), `page-33-fig-1.png` (`371×351`), `page-34-fig-1.png` (`632×313`), `page-36-fig-1.png` (`375×272`), `page-36-fig-2.png` (`374×272`).
+- **UNVERIFIED:** Second lecture PDF from a different course (awaiting file from user).
+
+## Part 2 — Adaptive batch window (`BatchCollector.cs`)
+- Changed `BatchCollector.JoinOrLeadAsync` to wait `initialQuietMs = 200` ms before the first sibling connects, then `quietMs` (`BatchWindowMs`, default `400` ms) between subsequent siblings. Saved `settings.json` unchanged.
+- `dotnet build` (`0` warnings/errors), `dotnet test` (**74/74 passed**).
+- Stress tests (`--to png`, `photo.jpg`):
+  - `1` file (idle): `1/1`, `0` dups, `1` leader (`batchMs=269 ms`).
+  - `20` files (idle): `20/20`, `0` dups, `1` leader (0 splits).
+  - `100` files (idle): `100/100`, `0` dups, `1` leader (0 splits).
+  - `20` files (all CPU cores 100%): `20/20`, `0` dups, `1` leader (0 splits).
+  - `100` files (all CPU cores 100%): `100/100`, `0` dups, `1` leader (0 splits).
+
+## Part 3 — Timing logs & ReadyToRun benchmark
+- Added `TIMING` log line in `DropShift.Cli/Program.cs` (`settingsMs`, `batchMs`, `convertMs`, `totalMs`).
+- Enabled `-p:PublishReadyToRun=true` in `windows/install.ps1`.
+- 15-run median benchmark (`--to png photo.jpg`):
+  - Without ReadyToRun (`13.0 MB`): wall median `1,027 ms` (`min=1,018`, `max=1,135`), `total_med=289 ms` (`settings_med=37 ms`, `batch_med=220 ms`, `convert_med=32 ms`).
+  - With ReadyToRun (`25.2 MB`): wall median `1,027 ms` (`min=1,016`, `max=1,102`), `total_med=284 ms` (`settings_med=36 ms`, `batch_med=220 ms`, `convert_med=25 ms`).
 
 ---
 
