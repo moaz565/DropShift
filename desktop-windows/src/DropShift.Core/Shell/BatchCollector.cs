@@ -18,7 +18,7 @@ public static class BatchCollector
 {
     /// <returns>true = this process is the leader and must process <paramref name="files"/> (now the merged list);
     /// false = the files were handed to another process, so just exit.</returns>
-    public static async Task<bool> JoinOrLeadAsync(string batchKey, List<string> files, int quietMs, int maxTotalMs = 6000)
+    public static async Task<bool> JoinOrLeadAsync(string batchKey, List<string> files, int quietMs, int maxTotalMs = 6000, int initialQuietMs = 200)
     {
         var pipeName = "DropShift.Batch." + Hash(Environment.UserName + "|" + batchKey);
         var clock = Stopwatch.StartNew();
@@ -28,7 +28,7 @@ public static class BatchCollector
             var server = TryCreateServer(pipeName);
             if (server is not null)
             {
-                using (server) await CollectAsync(server, files, quietMs, maxTotalMs);
+                using (server) await CollectAsync(server, files, quietMs, maxTotalMs, initialQuietMs);
                 return true;
             }
             if (await TryForwardAsync(pipeName, files)) return false;
@@ -47,15 +47,19 @@ public static class BatchCollector
         catch (UnauthorizedAccessException) { return null; }
     }
 
-    private static async Task CollectAsync(NamedPipeServerStream server, List<string> files, int quietMs, int maxTotalMs)
+    private static async Task CollectAsync(NamedPipeServerStream server, List<string> files, int quietMs, int maxTotalMs, int initialQuietMs)
     {
         var total = Stopwatch.StartNew();
+        var gotSibling = false;
         while (total.ElapsedMilliseconds < maxTotalMs)
         {
-            using var cts = new CancellationTokenSource(quietMs);
+            // Wait briefly for the first sibling (snappy single-file clicks); once a batch starts, use the full quietMs.
+            var waitMs = gotSibling ? quietMs : Math.Min(initialQuietMs, quietMs);
+            using var cts = new CancellationTokenSource(waitMs);
             try { await server.WaitForConnectionAsync(cts.Token); }
             catch (OperationCanceledException) { break; } // nobody else showed up within the quiet window
 
+            gotSibling = true;
             using var reader = new StreamReader(server, Encoding.UTF8, false, 1024, leaveOpen: true);
             string? line;
             while ((line = await reader.ReadLineAsync()) is not null)
