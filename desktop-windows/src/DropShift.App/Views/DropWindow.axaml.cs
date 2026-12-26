@@ -17,6 +17,7 @@ public partial class DropWindow : Window
     private CancellationTokenSource? _cts;
     private string? _missingWingetId;
     private string? _lastOutputPath;
+    private bool? _pdfMdAvailable;
 
     public DropWindow()
     {
@@ -180,8 +181,14 @@ public partial class DropWindow : Window
         var prevTarget = CurrentTarget;
         var engines = new EngineManager(_prefs);
         var gsAvailable = engines.ResolveGhostscript() is not null;
-        var pdfMdAvailable = engines.ResolvePdfMdPython() is not null;
-        _targets = FormatRouter.GetValidTargets(_files).Where(t =>
+        var allTargets = FormatRouter.GetValidTargets(_files);
+        var pdfMdAvailable = false;
+        if (allTargets.Any(t => t.Id == "pdf-md"))
+        {
+            _pdfMdAvailable ??= engines.ResolvePdfMdPython() is not null;
+            pdfMdAvailable = _pdfMdAvailable.Value;
+        }
+        _targets = allTargets.Where(t =>
             (t.Id != "pdf-compress" || gsAvailable) &&
             (t.Id != "pdf-md" || pdfMdAvailable)).ToList();
         FormatCombo.ItemsSource = _targets.Select(t => t.Label).ToList();

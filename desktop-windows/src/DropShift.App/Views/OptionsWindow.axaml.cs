@@ -30,10 +30,10 @@ public partial class OptionsWindow : Window
         _prefs = SettingsStore.Load();
         var engines = new EngineManager(_prefs);
         var gsAvailable = engines.ResolveGhostscript() is not null;
-        var pdfMdAvailable = engines.ResolvePdfMdPython() is not null;
 
         // pdf-compress and pdf-md are offered only when their detect-only engines are installed.
         var allTargets = FormatRouter.GetValidTargets(files);
+        var pdfMdAvailable = allTargets.Any(t => t.Id == "pdf-md") && engines.ResolvePdfMdPython() is not null;
         _targets = allTargets.Where(t =>
             (t.Id != "pdf-compress" || gsAvailable) &&
             (t.Id != "pdf-md" || pdfMdAvailable)).ToList();
