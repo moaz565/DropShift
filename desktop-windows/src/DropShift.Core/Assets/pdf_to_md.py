@@ -216,6 +216,38 @@ def main() -> int:
 
     repeat_threshold = max(3, page_count // 4) if page_count >= 5 else page_count + 1
     repeated_lines = {line for line, cnt in line_page_freq.items() if cnt >= repeat_threshold}
+    # Long repeating lines (e.g. slide navigation bars) may be wrapped or partially split on some slides.
+    canonical_nav_bars = sorted(
+        (line for line in repeated_lines if len(line) >= 40 and len(line.split()) >= 4),
+        key=len,
+        reverse=True,
+    )
+
+    def is_nav_fragment(norm: str) -> bool:
+        if not norm:
+            return False
+        if norm in repeated_lines:
+            return True
+        if len(norm) >= 8 and any(norm in bar for bar in canonical_nav_bars):
+            return True
+        return False
+
+    def is_protected_line(stripped: str) -> bool:
+        # Never drop Markdown headings (slide titles), list items (Contents), or image links.
+        return (
+            stripped.startswith("#")
+            or stripped.startswith("![")
+            or bool(re.match(r"^([-*+]|\d+[.)])\s+", stripped))
+        )
+
+    def strip_nav_from_picture_line(line: str) -> str:
+        updated = line
+        for bar in canonical_nav_bars:
+            if bar in normalize_line(updated):
+                updated = re.sub(re.escape(bar).replace(r"\ ", r"\s+"), "", updated)
+        updated = re.sub(r"^(<br>\s*)+", "", updated)
+        updated = re.sub(r"(<br>\s*)+(?=<br>|<!-- End of picture text -->|$)", "", updated)
+        return updated
 
     def replace_link(match: re.Match) -> str:
         alt = match.group(1)
@@ -238,15 +270,18 @@ def main() -> int:
             stripped = raw_line.strip()
             if "<!-- Start of picture text -->" in stripped:
                 in_picture_text = True
-                cleaned_lines.append(raw_line)
+                cleaned_lines.append(strip_nav_from_picture_line(raw_line))
                 continue
             if "<!-- End of picture text -->" in stripped:
                 in_picture_text = False
-                cleaned_lines.append(raw_line)
+                cleaned_lines.append(strip_nav_from_picture_line(raw_line))
                 continue
-            if not in_picture_text:
+            if in_picture_text:
+                cleaned_lines.append(strip_nav_from_picture_line(raw_line))
+                continue
+            if not is_protected_line(stripped):
                 norm = normalize_line(raw_line)
-                if norm and norm in repeated_lines:
+                if norm and is_nav_fragment(norm):
                     continue
             cleaned_lines.append(raw_line)
 
