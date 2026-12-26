@@ -45,9 +45,11 @@ public class PdfMdTests
                 var res = (await engine.ConvertAsync(new[] { lec3 }, "pdf-md", opts, prefs)).Single();
                 Assert.True(res.Success, res.ErrorMessage);
                 Assert.Equal(Path.Combine(work, "Lecture-03-Slides_for_ai"), res.OutputPath);
-                Assert.Equal(12, res.ImageCount);
+                Assert.Equal(14, res.ImageCount);
                 Assert.Empty(Directory.GetDirectories(res.OutputPath)); // flat folder, no subfolders
                 Assert.True(File.Exists(Path.Combine(res.OutputPath, "page-18-full.png")));
+                Assert.True(File.Exists(Path.Combine(res.OutputPath, "page-14-formula.png")));
+                Assert.True(File.Exists(Path.Combine(res.OutputPath, "page-16-formula.png")));
                 var md = await File.ReadAllTextAsync(Path.Combine(res.OutputPath, "Lecture-03-Slides.md"));
                 Assert.StartsWith("The diagrams referenced below are attached as separate image files.", md);
 

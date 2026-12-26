@@ -37,6 +37,34 @@ def parse_page_num(filename: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
+def normalize_line(line: str) -> str:
+    return re.sub(r"\s+", " ", line).strip()
+
+
+def has_stacked_fraction(page: pymupdf.Page) -> bool:
+    """Detect horizontal fraction bar segments that have text directly above AND below."""
+    words = page.get_text("words")
+    if not words:
+        return False
+    page_h = page.rect.height
+    for d in page.get_drawings():
+        r = d.get("rect")
+        if not r:
+            continue
+        if r.height <= 2.0 and 6 <= r.width <= 300 and 80 < r.y0 < page_h - 30:
+            above = any(
+                r.x0 - 4 <= (wx0 + wx1) / 2 <= r.x1 + 4 and r.y0 - 22 <= wy1 <= r.y0 + 3
+                for wx0, wy0, wx1, wy1, *_ in words
+            )
+            below = any(
+                r.x0 - 4 <= (wx0 + wx1) / 2 <= r.x1 + 4 and r.y1 - 3 <= wy0 <= r.y1 + 22
+                for wx0, wy0, wx1, wy1, *_ in words
+            )
+            if above and below:
+                return True
+    return False
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("input_pdf")
@@ -70,7 +98,7 @@ def main() -> int:
         return 3
 
     print(f"PROGRESS: Extracting Markdown and figures ({page_count} pages)", flush=True)
-    md = pymupdf4llm.to_markdown(
+    chunks = pymupdf4llm.to_markdown(
         str(pdf_path),
         write_images=True,
         image_path=str(out_dir),
@@ -79,6 +107,7 @@ def main() -> int:
         header=False,
         footer=False,
         use_ocr=False,
+        page_chunks=True,
         show_progress=False,
     )
 
@@ -113,10 +142,8 @@ def main() -> int:
         if is_tiny:
             dropped_tiny += 1
             # Remember non-duplicate pages whose diagram crop was too small (possible missed diagram, like page 18)
-            if pg is not None:
-                # Ignore wide shallow nav-bar strips (aspect > 6:1) as header/footer chrome
-                if not (w > 400 and h < 60):
-                    dropped_tiny_nondup_pages.add(pg)
+            if pg is not None and not (w > 400 and h < 60):
+                dropped_tiny_nondup_pages.add(pg)
             p.unlink(missing_ok=True)
             continue
 
@@ -138,24 +165,58 @@ def main() -> int:
         old_path.rename(new_path)
         rename_map[old_name] = new_name
         w, h = dims[old_name]
-        kept_sizes.append({"file": new_name, "width": w, "height": h, "page": pg, "fallback": False})
+        kept_sizes.append({"file": new_name, "width": w, "height": h, "page": pg, "fallback": False, "formula": False})
 
     # Fallback: pages where non-duplicate, non-strip crops were all dropped as too small
     fallback_pages = sorted(p for p in dropped_tiny_nondup_pages if p not in kept_pages and 1 <= p <= page_count)
-    fallback_links: list[str] = []
+    fallback_set = set(fallback_pages)
+    page_extra_md: dict[int, list[str]] = {}
+    zoom = args.dpi / 72.0
+
     for pg in fallback_pages:
         page = doc[pg - 1]
-        zoom = args.dpi / 72.0
         pm = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
         fn = f"page-{pg:02d}-full.png"
         pm.save(str(out_dir / fn))
-        kept_sizes.append({"file": fn, "width": pm.width, "height": pm.height, "page": pg, "fallback": True})
-        fallback_links.append(f"![Page {pg} diagram]({fn})")
+        kept_sizes.append({"file": fn, "width": pm.width, "height": pm.height, "page": pg, "fallback": True, "formula": False})
+        page_extra_md.setdefault(pg, []).append(f"![Slide {pg} diagram]({fn})")
         pm = None
+
+    # Stacked-fraction formula check: flag pages with fraction bars that don't already have a saved image
+    formula_pages: list[int] = []
+    for pg in range(1, page_count + 1):
+        if pg in kept_pages or pg in fallback_set:
+            continue
+        page = doc[pg - 1]
+        if has_stacked_fraction(page):
+            pm = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
+            fn = f"page-{pg:02d}-formula.png"
+            pm.save(str(out_dir / fn))
+            kept_sizes.append({"file": fn, "width": pm.width, "height": pm.height, "page": pg, "fallback": False, "formula": True})
+            page_extra_md.setdefault(pg, []).append(
+                f"![Slide {pg} formulas]({fn})\n*Note: check formulas against this image.*"
+            )
+            formula_pages.append(pg)
+            pm = None
 
     doc.close()
 
-    # Rewrite Markdown links: rename kept images to filename-only, remove dropped links
+    # Count repeated header/navigation lines across pages (only for multi-page docs)
+    line_page_freq: Counter[str] = Counter()
+    if page_count >= 5:
+        for ch in chunks:
+            seen_on_page: set[str] = set()
+            for raw_line in ch.get("text", "").splitlines():
+                norm = normalize_line(raw_line)
+                if not norm or norm.startswith("![") or norm.startswith("<!--") or norm.startswith("#"):
+                    continue
+                seen_on_page.add(norm)
+            for norm in seen_on_page:
+                line_page_freq[norm] += 1
+
+    repeat_threshold = max(3, page_count // 4) if page_count >= 5 else page_count + 1
+    repeated_lines = {line for line, cnt in line_page_freq.items() if cnt >= repeat_threshold}
+
     def replace_link(match: re.Match) -> str:
         alt = match.group(1)
         raw_target = match.group(2).strip().strip("<>")
@@ -164,12 +225,42 @@ def main() -> int:
             return f"![{alt}]({rename_map[base]})"
         return ""
 
-    md = IMG_LINK_RE.sub(replace_link, md)
-    md = re.sub(r"\n{3,}", "\n\n", md).strip()
+    # Assemble per-page Markdown with ## Slide N headings and inline fallback/formula images
+    sections: list[str] = []
+    for idx, ch in enumerate(chunks, 1):
+        pg = idx
+        text = ch.get("text", "")
+        text = IMG_LINK_RE.sub(replace_link, text)
 
-    if fallback_links:
-        md += "\n\n## Additional Diagram Pages\n\n" + "\n\n".join(fallback_links)
+        in_picture_text = False
+        cleaned_lines: list[str] = []
+        for raw_line in text.splitlines():
+            stripped = raw_line.strip()
+            if "<!-- Start of picture text -->" in stripped:
+                in_picture_text = True
+                cleaned_lines.append(raw_line)
+                continue
+            if "<!-- End of picture text -->" in stripped:
+                in_picture_text = False
+                cleaned_lines.append(raw_line)
+                continue
+            if not in_picture_text:
+                norm = normalize_line(raw_line)
+                if norm and norm in repeated_lines:
+                    continue
+            cleaned_lines.append(raw_line)
 
+        body = "\n".join(cleaned_lines)
+        body = re.sub(r"\n{3,}", "\n\n", body).strip()
+
+        extras = page_extra_md.get(pg, [])
+        parts = [f"## Slide {pg}"]
+        if body:
+            parts.append(body)
+        parts.extend(extras)
+        sections.append("\n\n".join(parts))
+
+    md = "\n\n".join(sections).strip()
     total_imgs = len(kept_sizes)
     if total_imgs > 0:
         md = HEADER_NOTE + md
@@ -183,7 +274,9 @@ def main() -> int:
         "images": total_imgs,
         "dropped_dups": dropped_dups,
         "dropped_tiny": dropped_tiny,
+        "removed_nav_lines": len(repeated_lines),
         "fallback_pages": fallback_pages,
+        "formula_pages": formula_pages,
         "md_chars": len(md),
         "raw_chars": raw_text_len,
         "md_file": md_path.name,
