@@ -14,9 +14,12 @@ namespace DropShift.Cli;
 /// </summary>
 internal static class Program
 {
+    private static double _startMs;
+
     [STAThread]
     private static int Main(string[] args)
     {
+        _startMs = (DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds;
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         Application.SetHighDpiMode(HighDpiMode.SystemAware);
@@ -34,6 +37,7 @@ internal static class Program
 
     private static int Run(CliArgs a)
     {
+        var totalSw = System.Diagnostics.Stopwatch.StartNew();
         // ---- maintenance commands (used by install.ps1 and the settings app) ----
         if (a.InstallMenu)
         {
@@ -68,7 +72,9 @@ internal static class Program
         }
 
         // ---- conversion ----
+        var settingsSw = System.Diagnostics.Stopwatch.StartNew();
         var prefs = SettingsStore.Load();
+        var settingsMs = settingsSw.ElapsedMilliseconds;
         var files = a.Files.Select(Path.GetFullPath).ToList();
         if (files.Count == 0)
         {
@@ -77,10 +83,12 @@ internal static class Program
         }
 
         // Explorer starts one process per selected file; the first one becomes the leader and collects the rest.
+        var batchSw = System.Diagnostics.Stopwatch.StartNew();
         var batchKey = a.Preset ?? a.To ?? "pdf";
         if (prefs.BatchWindowMs > 0 &&
             !BatchCollector.JoinOrLeadAsync(batchKey, files, prefs.BatchWindowMs).GetAwaiter().GetResult())
             return 0; // handed our files to the leader
+        var batchMs = batchSw.ElapsedMilliseconds;
 
         files = files.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(f => f, new NaturalComparer()).ToList();
 
@@ -97,7 +105,10 @@ internal static class Program
         else target = a.To ?? "pdf";
 
         var engines = new EngineManager(prefs);
+        var convSw = System.Diagnostics.Stopwatch.StartNew();
         var results = RunBatch(files, target, options, prefs, engines);
+        var convMs = convSw.ElapsedMilliseconds;
+        Log.Info($"TIMING target={target} files={files.Count} startMs={_startMs:0} settingsMs={settingsMs} batchMs={batchMs} convertMs={convMs} totalMs={totalSw.ElapsedMilliseconds}");
 
         // A tool is missing (ffmpeg, Ghostscript, LibreOffice...): offer winget once, then retry.
         var missing = results.FirstOrDefault(r => r.MissingEngineId is not null);
