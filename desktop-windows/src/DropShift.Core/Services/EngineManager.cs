@@ -96,21 +96,55 @@ public sealed class EngineManager
     public string RequireGhostscript() => ResolveGhostscript()
         ?? throw new InvalidOperationException("Install Ghostscript from ghostscript.com to enable PDF compression.");
 
+    /// <summary>Returns true if <paramref name="path"/> is the Microsoft Store python.exe alias stub.</summary>
+    public static bool IsWindowsStorePythonStub(string path) =>
+        path.Contains(@"\Microsoft\WindowsApps\", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Finds a real Python executable (never the Microsoft Store stub) by checking the manual override,
+    /// PATH, and standard per-user/system Python install folders.
+    /// </summary>
+    public string? ResolveUsablePython()
+    {
+        foreach (var py in EnumeratePythonCandidates())
+        {
+            if (IsRunnablePython(py)) return py;
+        }
+        return null;
+    }
+
+    private IEnumerable<string> EnumeratePythonCandidates()
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void AddIfValid(string? p)
+        {
+            if (string.IsNullOrWhiteSpace(p) || IsWindowsStorePythonStub(p) || !File.Exists(p)) return;
+            seen.Add(p);
+        }
+
+        AddIfValid(_prefs.PdfMdPythonPath);
+        AddIfValid(FindOnPath("python.exe"));
+        AddIfValid(FindOnPath("python3.exe"));
+
+        foreach (var root in new[] { Path.Combine(Local, "Programs", "Python"), ProgramFiles })
+        {
+            try
+            {
+                if (!Directory.Exists(root)) continue;
+                foreach (var dir in Directory.EnumerateDirectories(root, "Python3*").OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase))
+                    AddIfValid(Path.Combine(dir, "python.exe"));
+            }
+            catch { }
+        }
+        return seen;
+    }
+
     /// <summary>
     /// Detect-only probe for a Python executable that already has <c>pymupdf4llm</c> installed.
-    /// DropShift never installs Python or pip packages.
     /// </summary>
     public string? ResolvePdfMdPython()
     {
-        var candidates = new List<string>();
-        if (!string.IsNullOrWhiteSpace(_prefs.PdfMdPythonPath) && File.Exists(_prefs.PdfMdPythonPath))
-            candidates.Add(_prefs.PdfMdPythonPath);
-        var onPath = FindOnPath("python.exe");
-        if (onPath is not null) candidates.Add(onPath);
-        var py3 = FindOnPath("python3.exe");
-        if (py3 is not null) candidates.Add(py3);
-
-        foreach (var py in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
+        foreach (var py in EnumeratePythonCandidates())
         {
             if (HasPyMuPdf4Llm(py)) return py;
         }
@@ -119,6 +153,69 @@ public sealed class EngineManager
 
     public string RequirePdfMdPython() => ResolvePdfMdPython()
         ?? throw new InvalidOperationException("Install Python and pymupdf4llm (pip install pymupdf4llm) to enable PDF to Markdown.");
+
+    /// <summary>
+    /// Installs Python 3.12 (only if no usable Python is found) via winget and installs
+    /// <c>pymupdf4llm==2.3.*</c> via pip. Verifies <c>import pymupdf4llm</c> and returns the python.exe path.
+    /// </summary>
+    public async Task<string> InstallPdfMdSupportAsync(Action<string>? report = null, CancellationToken ct = default, TimeSpan? timeout = null)
+    {
+        var effectiveTimeout = timeout ?? DefaultWingetTimeout;
+        var python = ResolveUsablePython();
+        if (python is null)
+        {
+            report?.Invoke("Installing Python 3.12 via winget…");
+            await InstallViaWingetAsync("Python.Python.3.12", ct, effectiveTimeout);
+            RefreshProcessPathFromRegistry();
+            python = ResolveUsablePython()
+                ?? throw new InvalidOperationException("Python 3.12 install completed, but a usable python.exe could not be found.");
+        }
+
+        report?.Invoke("Installing pymupdf4llm==2.3.* via pip…");
+        using var timeoutCts = new CancellationTokenSource(effectiveTimeout);
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
+
+        ProcessResult res;
+        try
+        {
+            res = await ProcessRunner.RunAsync(python, new[] { "-m", "pip", "install", "pymupdf4llm==2.3.*" }, linkedCts.Token);
+        }
+        catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            throw new TimeoutException($"pip install pymupdf4llm==2.3.* timed out after {effectiveTimeout.TotalMinutes:0.#} minutes.");
+        }
+
+        if (res.ExitCode != 0)
+            throw new InvalidOperationException($"pip install failed (exit {res.ExitCode}):\n{res.Tail}");
+
+        report?.Invoke("Verifying import pymupdf4llm…");
+        if (!HasPyMuPdf4Llm(python))
+            throw new InvalidOperationException("pip install finished, but 'import pymupdf4llm' failed.");
+
+        return python;
+    }
+
+    private static bool IsRunnablePython(string pythonExe)
+    {
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = pythonExe,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            };
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add("import sys");
+            using var p = System.Diagnostics.Process.Start(psi);
+            if (p is null) return false;
+            if (!p.WaitForExit(10000)) { try { p.Kill(entireProcessTree: true); } catch { } return false; }
+            return p.ExitCode == 0;
+        }
+        catch { return false; }
+    }
 
     private static bool HasPyMuPdf4Llm(string pythonExe)
     {

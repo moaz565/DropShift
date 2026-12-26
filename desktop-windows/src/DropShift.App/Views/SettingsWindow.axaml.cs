@@ -13,6 +13,7 @@ public partial class SettingsWindow : Window
 {
     private UserPreferences _prefs = SettingsStore.Load();
     private readonly Dictionary<string, CheckBox> _presetChecks = new();
+    private CancellationTokenSource? _pdfMdCts;
 
     public SettingsWindow()
     {
@@ -41,9 +42,103 @@ public partial class SettingsWindow : Window
 
     private void RefreshEngines()
     {
-        var lines = new EngineManager(_prefs).ProbeAll()
+        var statuses = new EngineManager(_prefs).ProbeAll();
+        var lines = statuses
             .Select(s => $"{(s.Available ? "[x]" : "[ ]")} {s.Name}\n      {s.Path ?? s.InstallHint}");
         EnginesText.Text = string.Join("\n", lines);
+
+        var pdfMdReady = statuses.Any(s => s.Id == "pymupdf4llm" && s.Available);
+        InstallPdfMdButton.IsVisible = !pdfMdReady && _pdfMdCts is null;
+        PdfMdInstalledText.IsVisible = pdfMdReady;
+    }
+
+    private async void OnInstallPdfMdClick(object? sender, RoutedEventArgs e)
+    {
+        var mgr = new EngineManager(_prefs);
+        var hasPython = mgr.ResolveUsablePython() is not null;
+        var message = hasPython
+            ? "DropShift will run:\n  python.exe -m pip install pymupdf4llm==2.3.*\n\nThen it will verify 'import pymupdf4llm', save the path, and update the right-click menu.\n\nContinue?"
+            : "No usable Python was found.\nDropShift will install:\n  1. Python.Python.3.12 via winget\n  2. pymupdf4llm==2.3.* via pip\n\nThen it will verify 'import pymupdf4llm', save the path, and update the right-click menu.\n\nContinue?";
+
+        if (!await ConfirmAsync("Install PDF to Markdown support", message)) return;
+
+        _pdfMdCts = new CancellationTokenSource();
+        InstallPdfMdButton.IsVisible = false;
+        CancelPdfMdButton.IsVisible = true;
+        PdfMdBar.IsVisible = true;
+        PdfMdStatusText.Text = "Starting…";
+
+        try
+        {
+            var progress = new Progress<string>(msg => PdfMdStatusText.Text = msg);
+            var pythonExe = await Task.Run(() =>
+                new EngineManager(_prefs).InstallPdfMdSupportAsync(msg => ((IProgress<string>)progress).Report(msg), _pdfMdCts.Token));
+
+            _prefs = _prefs with { PdfMdPythonPath = pythonExe };
+            SettingsStore.Save(_prefs);
+            ContextMenuRegistrar.Apply(_prefs);
+            PdfMdStatusText.Text = "Installed and enabled in the right-click menu.";
+        }
+        catch (OperationCanceledException)
+        {
+            PdfMdStatusText.Text = "Cancelled. The right-click menu was not changed.";
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Install PDF to Markdown support failed", ex);
+            PdfMdStatusText.Text = $"Failed: {ex.Message}\nLog: {Log.CurrentFile}";
+        }
+        finally
+        {
+            _pdfMdCts.Dispose();
+            _pdfMdCts = null;
+            CancelPdfMdButton.IsVisible = false;
+            PdfMdBar.IsVisible = false;
+            RefreshEngines();
+        }
+    }
+
+    private void OnCancelPdfMdClick(object? sender, RoutedEventArgs e)
+    {
+        _pdfMdCts?.Cancel();
+        CancelPdfMdButton.IsEnabled = false;
+        PdfMdStatusText.Text = "Cancelling…";
+    }
+
+    private async Task<bool> ConfirmAsync(string title, string message)
+    {
+        var result = false;
+        var dlg = new Window
+        {
+            Title = title,
+            Width = 460,
+            SizeToContent = SizeToContent.Height,
+            CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+        };
+        var yes = new Button { Content = "Yes" };
+        var no = new Button { Content = "No" };
+        yes.Click += (_, _) => { result = true; dlg.Close(); };
+        no.Click += (_, _) => { result = false; dlg.Close(); };
+
+        dlg.Content = new StackPanel
+        {
+            Margin = new Avalonia.Thickness(20),
+            Spacing = 14,
+            Children =
+            {
+                new TextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
+                new StackPanel
+                {
+                    Orientation = Avalonia.Layout.Orientation.Horizontal,
+                    HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right,
+                    Spacing = 8,
+                    Children = { no, yes }
+                }
+            }
+        };
+        await dlg.ShowDialog(this);
+        return result;
     }
 
     private void OnRecheckClick(object? sender, RoutedEventArgs e) => RefreshEngines();

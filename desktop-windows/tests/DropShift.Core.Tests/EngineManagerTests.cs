@@ -68,4 +68,25 @@ public class EngineManagerTests
         Assert.Contains("...and 1 more.", summary);
         Assert.Contains(@"Log: C:\logs\ds.log", summary);
     }
+
+    [Theory]
+    [InlineData(@"C:\Users\moaz\AppData\Local\Microsoft\WindowsApps\python.exe", true)]
+    [InlineData(@"c:\users\moaz\appdata\local\microsoft\windowsapps\python3.exe", true)]
+    [InlineData(@"C:\Users\moaz\AppData\Local\Programs\Python\Python312\python.exe", false)]
+    [InlineData(@"C:\Python312\python.exe", false)]
+    public void IsWindowsStorePythonStub_DetectsWindowsAppsAliases(string path, bool expected)
+    {
+        Assert.Equal(expected, EngineManager.IsWindowsStorePythonStub(path));
+    }
+
+    [Fact]
+    public void RequirePdfMdPython_WhenMissing_ThrowsClearMessageWithoutWingetId()
+    {
+        var mgr = new EngineManager(new UserPreferences { PdfMdPythonPath = @"C:\Users\moaz\AppData\Local\Microsoft\WindowsApps\python.exe" });
+        if (mgr.ResolvePdfMdPython() is not null) return; // skip if installed globally
+
+        var ex = Assert.Throws<InvalidOperationException>(() => mgr.RequirePdfMdPython());
+        Assert.Contains("pymupdf4llm", ex.Message);
+        Assert.IsNotType<EngineMissingException>(ex);
+    }
 }
