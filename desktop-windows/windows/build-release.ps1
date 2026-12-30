@@ -43,3 +43,25 @@ $zipSize = (Get-Item $ZipPath).Length / 1MB
 Write-Host ""
 Write-Host ("Release ready: {0} ({1:F2} MB)" -f $ZipPath, $zipSize)
 Get-ChildItem $StageDir -File | Select-Object Name, @{N="SizeMB";E={"{0:F2}" -f ($_.Length / 1MB)}} | Format-Table -AutoSize
+
+# Build single-file Setup.exe installer when producing a self-contained build and Inno Setup is available.
+if ($SelfContained) {
+    $iscc = @(
+        "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
+        "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+        "C:\Program Files\Inno Setup 6\ISCC.exe"
+    ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+
+    if ($iscc) {
+        Write-Host "Building Inno Setup installer ..."
+        $iss = Join-Path $PSScriptRoot "DropShift.iss"
+        & $iscc "/DMyAppVersion=$Version" "/DSourceDir=$StageDir" $iss
+        if ($LASTEXITCODE -ne 0) { throw "ISCC failed (exit $LASTEXITCODE)" }
+        $setupExe = Join-Path $DistRoot "DropShift-Setup-$Version.exe"
+        if (Test-Path $setupExe) {
+            Write-Host ("Installer ready: {0} ({1:F2} MB)" -f $setupExe, ((Get-Item $setupExe).Length / 1MB))
+        }
+    } else {
+        Write-Host "Note: Inno Setup (ISCC.exe) not found; skipped Setup.exe build."
+    }
+}

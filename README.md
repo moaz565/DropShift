@@ -35,8 +35,13 @@ Full per-route verification status: [CONVERSION_MATRIX.md](desktop-windows/docs/
 
 ## Quick Start
 
-### Option A: Prebuilt Release (`.exe`)
-1. Download the latest `DropShift-*-win-x64-self-contained.zip` from the **Releases** page.
+### Option A: Installer (`.exe`) — Recommended
+1. Download **`DropShift-Setup-1.0.0.exe`** from the [Releases](https://github.com/moaz565/DropShift/releases/latest) page.
+2. Run it (no admin rights needed—installs to `%LOCALAPPDATA%\DropShift`, bundles the .NET 8 runtime, registers the right-click menu, and adds a Windows **Installed apps** uninstaller).
+3. On Windows 11, right-click any supported file → **Show more options** → **Convert with DropShift** (or check the **classic right-click menu** option during setup).
+
+### Option B: Portable Zip
+1. Download `DropShift-*-win-x64-self-contained.zip` (or the smaller `DropShift-*-win-x64.zip` if you have .NET 8 Runtime + Desktop Runtime installed) from the **Releases** page.
 2. Extract it into `%LOCALAPPDATA%\DropShift` (so `DropShift.Cli.exe`, `DropShift.App.exe`, and `install.ps1` are inside `%LOCALAPPDATA%\DropShift`).
 3. Register the right-click menu:
    ```powershell
@@ -45,7 +50,7 @@ Full per-route verification status: [CONVERSION_MATRIX.md](desktop-windows/docs/
    Pass `-ClassicMenu` to show the classic menu directly on Windows 11 without **Show more options**.
 4. Right-click any supported file → **Convert with DropShift**.
 
-### Option B: Build from Source
+### Option C: Build from Source
 **Requirements:** Windows 10/11 (x64) and [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0).
 
 ```powershell
