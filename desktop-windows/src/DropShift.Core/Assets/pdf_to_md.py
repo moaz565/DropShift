@@ -21,6 +21,8 @@ HEADER_NOTE = (
     "The diagrams referenced below are attached as separate image files. "
     "Match them by filename. If one is missing, say so instead of guessing.\n\n"
 )
+HEADER_FRAC = 0.20  # top 20% of page counts as header zone
+FOOTER_FRAC = 0.88  # bottom 12% of page counts as footer zone
 
 
 def sha256_file(path: Path) -> str:
@@ -31,22 +33,23 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def parse_page_num(filename: str) -> int | None:
+def parse_page_and_box(filename: str) -> tuple[int | None, int | None]:
     # pymupdf4llm writes names like "<stem>.pdf-0008-03.png"
-    m = re.search(r"-(\d{4})-\d+\.png$", filename, re.IGNORECASE)
-    return int(m.group(1)) if m else None
+    m = re.search(r"-(\d{4})-(\d+)\.png$", filename, re.IGNORECASE)
+    return (int(m.group(1)), int(m.group(2))) if m else (None, None)
 
 
 def normalize_line(line: str) -> str:
     return re.sub(r"\s+", " ", line).strip()
 
 
-def has_stacked_fraction(page: pymupdf.Page) -> bool:
-    """Detect horizontal fraction bar segments that have text directly above AND below."""
+def find_stacked_fraction_rects(page: pymupdf.Page) -> list[pymupdf.Rect]:
+    """Return bounding rects of horizontal fraction bars that have text directly above AND below."""
     words = page.get_text("words")
     if not words:
-        return False
+        return []
     page_h = page.rect.height
+    rects: list[pymupdf.Rect] = []
     for d in page.get_drawings():
         r = d.get("rect")
         if not r:
@@ -61,7 +64,62 @@ def has_stacked_fraction(page: pymupdf.Page) -> bool:
                 for wx0, wy0, wx1, wy1, *_ in words
             )
             if above and below:
-                return True
+                rects.append(pymupdf.Rect(r.x0 - 2, r.y0 - 12, r.x1 + 2, r.y1 + 12))
+    return rects
+
+
+def rect_inside_any(rect: pymupdf.Rect, boxes: list[pymupdf.Rect], tol: float = 4.0) -> bool:
+    for b in boxes:
+        if (
+            rect.x0 >= b.x0 - tol
+            and rect.y0 >= b.y0 - tol
+            and rect.x1 <= b.x1 + tol
+            and rect.y1 <= b.y1 + tol
+        ):
+            return True
+    return False
+
+
+def collect_zone_lines(page: pymupdf.Page) -> tuple[set[str], set[str]]:
+    """Return (header_footer_lines, body_lines) using actual PDF line coordinates."""
+    page_h = page.rect.height
+    header_y = page_h * HEADER_FRAC
+    footer_y = page_h * FOOTER_FRAC
+    hf_lines: set[str] = set()
+    body_lines: set[str] = set()
+
+    info = page.get_text("dict")
+    for block in info.get("blocks", []):
+        if block.get("type") != 0:
+            continue
+        for line in block.get("lines", []):
+            spans = line.get("spans", [])
+            txt = "".join(s.get("text", "") for s in spans)
+            norm = normalize_line(txt)
+            if not norm:
+                continue
+            _, y0, _, y1 = line.get("bbox", (0, 0, 0, 0))
+            if y1 <= header_y or y0 >= footer_y:
+                hf_lines.add(norm)
+            else:
+                body_lines.add(norm)
+    return hf_lines, body_lines
+
+
+def is_only_repeated_hf_items(norm_line: str, repeated_hf_items: list[str]) -> bool:
+    """True iff norm_line is composed entirely of exact repeated header/footer items (no unique leftover text)."""
+    if not norm_line or not repeated_hf_items:
+        return False
+    if norm_line in repeated_hf_items:
+        return True
+    remaining = norm_line
+    # Consume longest exact header/footer items separated by whitespace only (no arbitrary substring deletion).
+    for item in repeated_hf_items:
+        pattern = r"(?:^|\s)" + re.escape(item) + r"(?=\s|$)"
+        remaining = re.sub(pattern, " ", remaining)
+        remaining = normalize_line(remaining)
+        if not remaining:
+            return True
     return False
 
 
@@ -97,6 +155,34 @@ def main() -> int:
         )
         return 3
 
+    # Fix 4: check each page individually for scanned (textless but non-empty) pages.
+    scanned_pages: list[int] = []
+    for pg in range(1, page_count + 1):
+        page = doc[pg - 1]
+        if len(page.get_text().strip()) < 20:
+            has_content = bool(page.get_images(full=False)) or bool(page.get_drawings())
+            if has_content:
+                scanned_pages.append(pg)
+    scanned_set = set(scanned_pages)
+
+    # Fix 2: collect header/footer vs body text lines strictly from PDF coordinates.
+    page_hf_lines: dict[int, set[str]] = {}
+    page_body_lines: dict[int, set[str]] = {}
+    hf_freq: Counter[str] = Counter()
+    for pg in range(1, page_count + 1):
+        hf, body = collect_zone_lines(doc[pg - 1])
+        page_hf_lines[pg] = hf
+        page_body_lines[pg] = body
+        for item in hf:
+            hf_freq[item] += 1
+
+    repeat_threshold = max(3, page_count // 4) if page_count >= 5 else page_count + 1
+    repeated_hf_items = sorted(
+        (item for item, cnt in hf_freq.items() if cnt >= repeat_threshold),
+        key=len,
+        reverse=True,
+    )
+
     print(f"PROGRESS: Extracting Markdown and figures ({page_count} pages)", flush=True)
     chunks = pymupdf4llm.to_markdown(
         str(pdf_path),
@@ -122,115 +208,121 @@ def main() -> int:
         dims[p.name] = (pm.width, pm.height)
         pm = None
 
-    keep_names: set[str] = set()
+    # Fix 1: drop tiny/thin strips first, then for repeated NON-TINY images keep ONE copy
+    # and link every slide that used it to that single kept file.
+    canonical_by_hash: dict[str, str] = {}
+    rename_map: dict[str, str] = {}
+    kept_sizes: list[dict] = []
     kept_pages: set[int] = set()
+    kept_box_rects_by_page: dict[int, list[pymupdf.Rect]] = {}
     dropped_tiny_nondup_pages: set[int] = set()
     dropped_dups = 0
     dropped_tiny = 0
+    per_page_idx: Counter[int] = Counter()
+
+    def record_kept_box(pg: int, box_idx: int | None) -> None:
+        if box_idx is None or not (1 <= pg <= len(chunks)):
+            return
+        for box in chunks[pg - 1].get("page_boxes", []):
+            if box.get("index") == box_idx and "bbox" in box:
+                x0, y0, x1, y1 = box["bbox"]
+                kept_box_rects_by_page.setdefault(pg, []).append(pymupdf.Rect(x0, y0, x1, y1))
+                return
 
     for p in raw_imgs:
         name = p.name
         w, h = dims[name]
-        is_dup = hash_counts[hashes[name]] >= args.dup_threshold
+        pg, box_idx = parse_page_and_box(name)
         is_tiny = (w < args.min_width) or (h < args.min_height)
-        pg = parse_page_num(name)
+        hval = hashes[name]
 
-        if is_dup:
-            dropped_dups += 1
+        # Skip individual image crops from scanned pages (whole page is saved cleanly as page-XX-scanned.png)
+        if pg is not None and pg in scanned_set:
             p.unlink(missing_ok=True)
             continue
+
         if is_tiny:
             dropped_tiny += 1
-            # Remember non-duplicate pages whose diagram crop was too small (possible missed diagram, like page 18)
-            if pg is not None and not (w > 400 and h < 60):
+            is_dup = hash_counts[hval] >= args.dup_threshold
+            if not is_dup and pg is not None and not (w > 400 and h < 60):
                 dropped_tiny_nondup_pages.add(pg)
             p.unlink(missing_ok=True)
             continue
 
-        keep_names.add(name)
+        if hval in canonical_by_hash:
+            # Repeated non-tiny image: delete extra file on disk, link this slide to the kept copy.
+            dropped_dups += 1
+            rename_map[name] = canonical_by_hash[hval]
+            p.unlink(missing_ok=True)
+            if pg is not None:
+                kept_pages.add(pg)
+                record_kept_box(pg, box_idx)
+            continue
+
+        pg_num = pg or 0
+        per_page_idx[pg_num] += 1
+        new_name = f"page-{pg_num:02d}-fig-{per_page_idx[pg_num]}.png"
+        p.rename(out_dir / new_name)
+        canonical_by_hash[hval] = new_name
+        rename_map[name] = new_name
+        kept_sizes.append({"file": new_name, "width": w, "height": h, "page": pg_num, "fallback": False, "formula": False, "scanned": False})
         if pg is not None:
             kept_pages.add(pg)
+            record_kept_box(pg, box_idx)
 
-    # Rename kept images to clean page-XX-fig-Y.png (flat folder, no subfolders)
-    per_page_idx: Counter[int] = Counter()
-    rename_map: dict[str, str] = {}
-    kept_sizes: list[dict] = []
-
-    for old_name in sorted(keep_names):
-        old_path = out_dir / old_name
-        pg = parse_page_num(old_name) or 0
-        per_page_idx[pg] += 1
-        new_name = f"page-{pg:02d}-fig-{per_page_idx[pg]}.png"
-        new_path = out_dir / new_name
-        old_path.rename(new_path)
-        rename_map[old_name] = new_name
-        w, h = dims[old_name]
-        kept_sizes.append({"file": new_name, "width": w, "height": h, "page": pg, "fallback": False, "formula": False})
-
-    # Fallback: pages where non-duplicate, non-strip crops were all dropped as too small
-    fallback_pages = sorted(p for p in dropped_tiny_nondup_pages if p not in kept_pages and 1 <= p <= page_count)
-    fallback_set = set(fallback_pages)
+    # Save scanned pages (pages with no text but image/drawing content)
     page_extra_md: dict[int, list[str]] = {}
     zoom = args.dpi / 72.0
+    for pg in scanned_pages:
+        page = doc[pg - 1]
+        pm = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
+        fn = f"page-{pg:02d}-scanned.png"
+        pm.save(str(out_dir / fn))
+        kept_sizes.append({"file": fn, "width": pm.width, "height": pm.height, "page": pg, "fallback": False, "formula": False, "scanned": True})
+        page_extra_md.setdefault(pg, []).append(
+            f"![Slide {pg} (scanned page)]({fn})\n*Note: This page appears to be scanned (no selectable text found; OCR is not enabled).*"
+        )
+        pm = None
 
+    # Fallback: pages where non-duplicate, non-strip crops were all dropped as too small
+    fallback_pages = sorted(
+        p for p in dropped_tiny_nondup_pages
+        if p not in kept_pages and p not in scanned_set and 1 <= p <= page_count
+    )
+    fallback_set = set(fallback_pages)
     for pg in fallback_pages:
         page = doc[pg - 1]
         pm = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
         fn = f"page-{pg:02d}-full.png"
         pm.save(str(out_dir / fn))
-        kept_sizes.append({"file": fn, "width": pm.width, "height": pm.height, "page": pg, "fallback": True, "formula": False})
+        kept_sizes.append({"file": fn, "width": pm.width, "height": pm.height, "page": pg, "fallback": True, "formula": False, "scanned": False})
         page_extra_md.setdefault(pg, []).append(f"![Slide {pg} diagram]({fn})")
         pm = None
 
-    # Stacked-fraction formula check: flag pages with fraction bars that don't already have a saved image
+    # Fix 3: stacked-fraction formula check runs even if the page already has a diagram,
+    # unless every detected fraction rect is inside a saved image bbox on that page.
     formula_pages: list[int] = []
     for pg in range(1, page_count + 1):
-        if pg in kept_pages or pg in fallback_set:
+        if pg in fallback_set or pg in scanned_set:
             continue
         page = doc[pg - 1]
-        if has_stacked_fraction(page):
-            pm = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
-            fn = f"page-{pg:02d}-formula.png"
-            pm.save(str(out_dir / fn))
-            kept_sizes.append({"file": fn, "width": pm.width, "height": pm.height, "page": pg, "fallback": False, "formula": True})
-            page_extra_md.setdefault(pg, []).append(
-                f"![Slide {pg} formulas]({fn})\n*Note: check formulas against this image.*"
-            )
-            formula_pages.append(pg)
-            pm = None
+        frac_rects = find_stacked_fraction_rects(page)
+        if not frac_rects:
+            continue
+        saved_boxes = kept_box_rects_by_page.get(pg, [])
+        if saved_boxes and all(rect_inside_any(fr, saved_boxes) for fr in frac_rects):
+            continue
+        pm = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
+        fn = f"page-{pg:02d}-formula.png"
+        pm.save(str(out_dir / fn))
+        kept_sizes.append({"file": fn, "width": pm.width, "height": pm.height, "page": pg, "fallback": False, "formula": True, "scanned": False})
+        page_extra_md.setdefault(pg, []).append(
+            f"![Slide {pg} formulas]({fn})\n*Note: check formulas against this image.*"
+        )
+        formula_pages.append(pg)
+        pm = None
 
     doc.close()
-
-    # Count repeated header/navigation lines across pages (only for multi-page docs)
-    line_page_freq: Counter[str] = Counter()
-    if page_count >= 5:
-        for ch in chunks:
-            seen_on_page: set[str] = set()
-            for raw_line in ch.get("text", "").splitlines():
-                norm = normalize_line(raw_line)
-                if not norm or norm.startswith("![") or norm.startswith("<!--") or norm.startswith("#"):
-                    continue
-                seen_on_page.add(norm)
-            for norm in seen_on_page:
-                line_page_freq[norm] += 1
-
-    repeat_threshold = max(3, page_count // 4) if page_count >= 5 else page_count + 1
-    repeated_lines = {line for line, cnt in line_page_freq.items() if cnt >= repeat_threshold}
-    # Long repeating lines (e.g. slide navigation bars) may be wrapped or partially split on some slides.
-    canonical_nav_bars = sorted(
-        (line for line in repeated_lines if len(line) >= 40 and len(line.split()) >= 4),
-        key=len,
-        reverse=True,
-    )
-
-    def is_nav_fragment(norm: str) -> bool:
-        if not norm:
-            return False
-        if norm in repeated_lines:
-            return True
-        if len(norm) >= 8 and any(norm in bar for bar in canonical_nav_bars):
-            return True
-        return False
 
     def is_protected_line(stripped: str) -> bool:
         # Never drop Markdown headings (slide titles), list items (Contents), or image links.
@@ -240,14 +332,33 @@ def main() -> int:
             or bool(re.match(r"^([-*+]|\d+[.)])\s+", stripped))
         )
 
-    def strip_nav_from_picture_line(line: str) -> str:
-        updated = line
-        for bar in canonical_nav_bars:
-            if bar in normalize_line(updated):
-                updated = re.sub(re.escape(bar).replace(r"\ ", r"\s+"), "", updated)
-        updated = re.sub(r"^(<br>\s*)+", "", updated)
-        updated = re.sub(r"(<br>\s*)+(?=<br>|<!-- End of picture text -->|$)", "", updated)
-        return updated
+    def strip_header_footer_from_picture_line(line: str, pg: int) -> str:
+        # Only strip when a full repeated header/footer line appears intact inside picture-text tags.
+        if not repeated_hf_items:
+            return line
+        prefix = ""
+        suffix = ""
+        inner = line
+        if "<!-- Start of picture text -->" in inner:
+            idx = inner.index("<!-- Start of picture text -->") + len("<!-- Start of picture text -->")
+            prefix, inner = inner[:idx], inner[idx:]
+        if "<!-- End of picture text -->" in inner:
+            idx = inner.index("<!-- End of picture text -->")
+            inner, suffix = inner[:idx], inner[idx:]
+        parts = re.split(r"(<br\s*/?>)", inner, flags=re.IGNORECASE)
+        kept_parts: list[str] = []
+        for part in parts:
+            if re.fullmatch(r"<br\s*/?>", part, flags=re.IGNORECASE):
+                kept_parts.append(part)
+                continue
+            norm = normalize_line(part)
+            if norm and norm not in page_body_lines.get(pg, set()) and is_only_repeated_hf_items(norm, repeated_hf_items):
+                continue
+            kept_parts.append(part)
+        cleaned = "".join(kept_parts)
+        cleaned = re.sub(r"^(<br\s*/?>\s*)+", "", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"(<br\s*/?>\s*)+$", "", cleaned, flags=re.IGNORECASE)
+        return prefix + cleaned + suffix
 
     def replace_link(match: re.Match) -> str:
         alt = match.group(1)
@@ -257,12 +368,14 @@ def main() -> int:
             return f"![{alt}]({rename_map[base]})"
         return ""
 
-    # Assemble per-page Markdown with ## Slide N headings and inline fallback/formula images
+    # Assemble per-page Markdown with ## Slide N headings and inline fallback/formula/scanned images
     sections: list[str] = []
+    removed_hf_count = 0
     for idx, ch in enumerate(chunks, 1):
         pg = idx
         text = ch.get("text", "")
         text = IMG_LINK_RE.sub(replace_link, text)
+        body_set = page_body_lines.get(pg, set())
 
         in_picture_text = False
         cleaned_lines: list[str] = []
@@ -270,18 +383,21 @@ def main() -> int:
             stripped = raw_line.strip()
             if "<!-- Start of picture text -->" in stripped:
                 in_picture_text = True
-                cleaned_lines.append(strip_nav_from_picture_line(raw_line))
+                cleaned_lines.append(strip_header_footer_from_picture_line(raw_line, pg))
+                if "<!-- End of picture text -->" in stripped:
+                    in_picture_text = False
                 continue
             if "<!-- End of picture text -->" in stripped:
                 in_picture_text = False
-                cleaned_lines.append(strip_nav_from_picture_line(raw_line))
+                cleaned_lines.append(strip_header_footer_from_picture_line(raw_line, pg))
                 continue
             if in_picture_text:
-                cleaned_lines.append(strip_nav_from_picture_line(raw_line))
+                cleaned_lines.append(strip_header_footer_from_picture_line(raw_line, pg))
                 continue
-            if not is_protected_line(stripped):
+            if not is_protected_line(stripped) and repeated_hf_items:
                 norm = normalize_line(raw_line)
-                if norm and is_nav_fragment(norm):
+                if norm and norm not in body_set and is_only_repeated_hf_items(norm, repeated_hf_items):
+                    removed_hf_count += 1
                     continue
             cleaned_lines.append(raw_line)
 
@@ -309,9 +425,10 @@ def main() -> int:
         "images": total_imgs,
         "dropped_dups": dropped_dups,
         "dropped_tiny": dropped_tiny,
-        "removed_nav_lines": len(repeated_lines),
+        "removed_nav_lines": removed_hf_count,
         "fallback_pages": fallback_pages,
         "formula_pages": formula_pages,
+        "scanned_pages": scanned_pages,
         "md_chars": len(md),
         "raw_chars": raw_text_len,
         "md_file": md_path.name,
