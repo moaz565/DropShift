@@ -96,55 +96,83 @@ public sealed class EngineManager
     public string RequireGhostscript() => ResolveGhostscript()
         ?? throw new InvalidOperationException("Install Ghostscript from ghostscript.com to enable PDF compression.");
 
-    /// <summary>Returns true if <paramref name="path"/> is the Microsoft Store python.exe alias stub.</summary>
+    /// <summary>Returns true if <paramref name="path"/> is under the Microsoft Store <c>WindowsApps</c> alias directory.</summary>
     public static bool IsWindowsStorePythonStub(string path) =>
         path.Contains(@"\Microsoft\WindowsApps\", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Finds a real Python executable (never the Microsoft Store stub) by checking the manual override,
-    /// PATH, and standard per-user/system Python install folders.
+    /// Finds a real Python executable by checking the manual override, PATH (skipping Store stubs and continuing
+    /// to subsequent entries), standard per-user/system Python install folders, and WindowsApps aliases verified
+    /// by actually running them (so a real Store-installed Python still works).
     /// </summary>
     public string? ResolveUsablePython()
     {
-        foreach (var py in EnumeratePythonCandidates())
+        foreach (var py in EnumeratePythonCandidates(_prefs.PdfMdPythonPath))
         {
             if (IsRunnablePython(py)) return py;
         }
         return null;
     }
 
-    private IEnumerable<string> EnumeratePythonCandidates()
+    /// <summary>
+    /// Enumerates existing candidate Python executables in priority order without stopping at the first PATH hit:
+    /// explicit override -> non-WindowsApps PATH entries -> standard Python install folders -> WindowsApps PATH entries.
+    /// Callers must verify each candidate actually runs (and imports required modules), so a Store stub is skipped
+    /// while a real Store-installed Python can still be accepted.
+    /// </summary>
+    public static IEnumerable<string> EnumeratePythonCandidates(
+        string? configuredPath,
+        string? pathValue = null,
+        IEnumerable<string>? installRoots = null)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        void AddIfValid(string? p)
+        var primary = new List<string>();
+        var windowsApps = new List<string>();
+
+        void AddIfExists(string? p, bool deferIfWindowsApps = true)
         {
-            if (string.IsNullOrWhiteSpace(p) || IsWindowsStorePythonStub(p) || !File.Exists(p)) return;
-            seen.Add(p);
+            if (string.IsNullOrWhiteSpace(p) || !File.Exists(p)) return;
+            var full = p;
+            try { full = Path.GetFullPath(p); } catch { }
+            if (!seen.Add(full)) return;
+            if (deferIfWindowsApps && IsWindowsStorePythonStub(full))
+                windowsApps.Add(full);
+            else
+                primary.Add(full);
         }
 
-        AddIfValid(_prefs.PdfMdPythonPath);
-        AddIfValid(FindOnPath("python.exe"));
-        AddIfValid(FindOnPath("python3.exe"));
+        // Explicit user override is always tried first (even if Store-installed).
+        AddIfExists(configuredPath, deferIfWindowsApps: false);
 
-        foreach (var root in new[] { Path.Combine(Local, "Programs", "Python"), ProgramFiles })
+        foreach (var p in FindAllOnPath("python.exe", pathValue))
+            AddIfExists(p);
+        foreach (var p in FindAllOnPath("python3.exe", pathValue))
+            AddIfExists(p);
+
+        var roots = installRoots ?? new[] { Path.Combine(Local, "Programs", "Python"), ProgramFiles };
+        foreach (var root in roots)
         {
             try
             {
                 if (!Directory.Exists(root)) continue;
                 foreach (var dir in Directory.EnumerateDirectories(root, "Python3*").OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase))
-                    AddIfValid(Path.Combine(dir, "python.exe"));
+                    AddIfExists(Path.Combine(dir, "python.exe"));
             }
             catch { }
         }
-        return seen;
+
+        foreach (var p in primary) yield return p;
+        foreach (var p in windowsApps) yield return p;
     }
 
     /// <summary>
     /// Detect-only probe for a Python executable that already has <c>pymupdf4llm</c> installed.
+    /// Continues past non-runnable entries (including the Microsoft Store stub) and accepts a real
+    /// Store-installed Python if it runs and imports <c>pymupdf4llm</c>.
     /// </summary>
     public string? ResolvePdfMdPython()
     {
-        foreach (var py in EnumeratePythonCandidates())
+        foreach (var py in EnumeratePythonCandidates(_prefs.PdfMdPythonPath))
         {
             if (HasPyMuPdf4Llm(py)) return py;
         }
@@ -330,22 +358,32 @@ public sealed class EngineManager
     private static string? Override(string path) => string.IsNullOrWhiteSpace(path) ? null : path;
     private static string? First(params string?[] paths) => paths.FirstOrDefault(p => !string.IsNullOrWhiteSpace(p) && File.Exists(p));
 
-    private static string? FindOnPath(string exeName)
+    /// <summary>Returns every existing <paramref name="exeName"/> found on PATH in search order, deduplicated case-insensitively.</summary>
+    public static IEnumerable<string> FindAllOnPath(string exeName, string? pathValue = null)
     {
-        var (machinePath, userPath) = ReadRegistryPaths();
-        var envPath = MergeAndExpandPath(Environment.GetEnvironmentVariable("PATH"), machinePath, userPath);
-        if (string.IsNullOrWhiteSpace(envPath)) return null;
+        var envPath = pathValue;
+        if (envPath is null)
+        {
+            var (machinePath, userPath) = ReadRegistryPaths();
+            envPath = MergeAndExpandPath(Environment.GetEnvironmentVariable("PATH"), machinePath, userPath);
+        }
+        if (string.IsNullOrWhiteSpace(envPath)) yield break;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var dir in envPath.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
         {
+            string? full = null;
             try
             {
-                var full = Path.Combine(dir.Trim(), exeName);
-                if (File.Exists(full)) return full;
+                var candidate = Path.Combine(dir.Trim(), exeName);
+                if (File.Exists(candidate)) full = Path.GetFullPath(candidate);
             }
             catch { /* malformed PATH entry */ }
+            if (full is not null && seen.Add(full))
+                yield return full;
         }
-        return null;
     }
+
+    private static string? FindOnPath(string exeName) => FindAllOnPath(exeName).FirstOrDefault();
 
     private static string? FindInWingetPackages(string packagePrefix, string exeName)
     {

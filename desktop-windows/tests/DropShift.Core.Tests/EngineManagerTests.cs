@@ -89,4 +89,87 @@ public class EngineManagerTests
         Assert.Contains("pymupdf4llm", ex.Message);
         Assert.IsNotType<EngineMissingException>(ex);
     }
+
+    [Fact]
+    public void FindAllOnPath_ReturnsAllMatchesInOrderAndDeduplicates()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "ds-path-test-" + Guid.NewGuid().ToString("N"));
+        var dirA = Path.Combine(root, "a");
+        var dirB = Path.Combine(root, "b");
+        var dirEmpty = Path.Combine(root, "empty");
+        Directory.CreateDirectory(dirA);
+        Directory.CreateDirectory(dirB);
+        Directory.CreateDirectory(dirEmpty);
+        try
+        {
+            var pyA = Path.Combine(dirA, "python.exe");
+            var pyB = Path.Combine(dirB, "python.exe");
+            File.WriteAllBytes(pyA, []);
+            File.WriteAllBytes(pyB, []);
+
+            var syntheticPath = string.Join(Path.PathSeparator, dirA, dirEmpty, dirB, dirA.ToUpperInvariant());
+            var hits = EngineManager.FindAllOnPath("python.exe", syntheticPath).ToList();
+
+            Assert.Equal(new[] { pyA, pyB }, hits, StringComparer.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void EnumeratePythonCandidates_ChecksNonWindowsAppsBeforeWindowsApps_AndStillIncludesStorePython()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "ds-py-test-" + Guid.NewGuid().ToString("N"));
+        var winApps = Path.Combine(root, "Microsoft", "WindowsApps");
+        var realDir = Path.Combine(root, "Python314");
+        var storeLike = Path.Combine(winApps, "python.exe");
+        var realPy = Path.Combine(realDir, "python.exe");
+        Directory.CreateDirectory(winApps);
+        Directory.CreateDirectory(realDir);
+        try
+        {
+            File.WriteAllBytes(storeLike, []);
+            File.WriteAllBytes(realPy, []);
+
+            // WindowsApps appears FIRST on synthetic PATH, just like HKCU before HKLM on Windows.
+            var syntheticPath = string.Join(Path.PathSeparator, winApps, realDir);
+            var candidates = EngineManager.EnumeratePythonCandidates(
+                configuredPath: "",
+                pathValue: syntheticPath,
+                installRoots: []).ToList();
+
+            Assert.Equal(new[] { realPy, storeLike }, candidates, StringComparer.OrdinalIgnoreCase);
+
+            // An explicit configured Store path is still tried first so a real Store-installed Python works.
+            var configuredCandidates = EngineManager.EnumeratePythonCandidates(
+                configuredPath: storeLike,
+                pathValue: syntheticPath,
+                installRoots: []).ToList();
+
+            Assert.Equal(new[] { storeLike, realPy }, configuredCandidates, StringComparer.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void ResolvePdfMdPython_SkipsStoreStubOnRealPathAndAcceptsWorkingPython()
+    {
+        // Regression test: with PdfMdPythonPath empty, PATH has WindowsApps\python.exe before any HKLM Python.
+        // DropShift must skip the non-runnable Store stub and accept the next python.exe that imports pymupdf4llm.
+        var mgr = new EngineManager(new UserPreferences { PdfMdPythonPath = "" });
+        var firstOnPath = EngineManager.FindAllOnPath("python.exe").ToList();
+        if (firstOnPath.Count < 2 || !EngineManager.IsWindowsStorePythonStub(firstOnPath[0]))
+            return; // machine does not reproduce WindowsApps-before-Python layout
+
+        var resolved = mgr.ResolvePdfMdPython();
+        if (resolved is null)
+            return; // no Python on PATH has pymupdf4llm installed
+
+        Assert.False(EngineManager.IsWindowsStorePythonStub(resolved));
+    }
 }
