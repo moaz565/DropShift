@@ -235,4 +235,101 @@ doc.close()
         }
         finally { try { Directory.Delete(work, true); } catch { } }
     }
+
+    [Fact]
+    public void UserPreferences_PdfMdCombineDiagrams_DefaultsToFalse()
+    {
+        var prefs = new UserPreferences();
+        Assert.False(prefs.PdfMdCombineDiagrams);
+    }
+
+    [Fact]
+    public void CombinePdf_CreatesOnlyMdAndDiagramsPdf_InSlideOrderWithoutShrinking()
+    {
+        var py = FindPython();
+        if (py is null) return;
+
+        var work = Path.Combine(Path.GetTempPath(), "dropshift-tdd-combine-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(work);
+        try
+        {
+            var pdf = Path.Combine(work, "combine.pdf");
+            var outDir = Path.Combine(work, "out");
+            var gen = """
+import pymupdf, sys
+
+def make_png(w, h, r, g, b):
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, w, h), False)
+    pix.set_rect(pix.irect, (r, g, b))
+    return pix.tobytes("png")
+
+doc = pymupdf.open()
+# Slide 1: two normal images
+p1 = doc.new_page(width=612, height=400)
+p1.insert_text((30, 30), "Slide one with a normal diagram.", fontsize=14)
+p1.insert_image(pymupdf.Rect(30, 60, 230, 180), stream=make_png(200, 120, 220, 60, 60))
+# Slide 2: oversized image (> 1072 px wide at 150 dpi => 600pt * 150/72 = 1250px wide!)
+p2 = doc.new_page(width=700, height=500)
+p2.insert_text((30, 30), "Slide two with an oversized diagram.", fontsize=14)
+p2.insert_image(pymupdf.Rect(30, 60, 630, 460), stream=make_png(1250, 833, 60, 120, 220))
+# Slide 3: another small image
+p3 = doc.new_page(width=612, height=400)
+p3.insert_text((30, 30), "Slide three with a trailing diagram.", fontsize=14)
+p3.insert_image(pymupdf.Rect(30, 60, 230, 180), stream=make_png(200, 120, 60, 180, 90))
+doc.save(sys.argv[1])
+doc.close()
+""";
+            var (gCode, _, gErr) = RunPy(py, "-c", gen, pdf);
+            Assert.True(gCode == 0, gErr);
+
+            var (code, stdout, stderr) = RunPy(py, FindScript(), pdf, outDir, "--combine-pdf");
+            Assert.True(code == 0, stderr + stdout);
+
+            // Output folder must contain ONLY combine.md and diagrams.pdf (no leftover PNGs)
+            var files = Directory.GetFiles(outDir).Select(Path.GetFileName).OrderBy(n => n).ToList();
+            Assert.Equal(new[] { "combine.md", "diagrams.pdf" }, files);
+            Assert.Empty(Directory.GetDirectories(outDir));
+
+            var md = File.ReadAllText(Path.Combine(outDir, "combine.md"));
+            Assert.StartsWith("The diagrams referenced below are combined inside diagrams.pdf.", md);
+            Assert.DoesNotContain("](page-", md);
+            Assert.Contains("page-01-fig-1.png", md);
+            Assert.Contains("page-02-fig-1.png", md);
+            Assert.Contains("page-03-fig-1.png", md);
+
+            // Verify PDF structure, labels, slide order, and that oversized image got its own unshrunk page
+            var verify = """
+import json, pymupdf, sys
+doc = pymupdf.open(sys.argv[1])
+pages = []
+for i, page in enumerate(doc, 1):
+    imgs = page.get_image_info()
+    pages.append({
+        "page": i,
+        "w": round(page.rect.width),
+        "h": round(page.rect.height),
+        "text": page.get_text().strip().splitlines(),
+        "img_sizes": [(round(im["bbox"][2] - im["bbox"][0]), round(im["bbox"][3] - im["bbox"][1])) for im in imgs],
+    })
+print(json.dumps(pages))
+doc.close()
+""";
+            var (vCode, vOut, vErr) = RunPy(py, "-c", verify, Path.Combine(outDir, "diagrams.pdf"));
+            Assert.True(vCode == 0, vErr);
+            using var jdoc = System.Text.Json.JsonDocument.Parse(vOut);
+            var pages = jdoc.RootElement.EnumerateArray().ToList();
+            Assert.Equal(3, pages.Count);
+            // Page 1: 1072x1072 with page-01-fig-1.png
+            Assert.Equal(1072, pages[0].GetProperty("w").GetInt32());
+            Assert.Contains("page-01-fig-1.png", pages[0].GetProperty("text")[0].GetString());
+            // Page 2: oversized page (> 1072 wide) solo with page-02-fig-1.png unshrunk
+            Assert.True(pages[1].GetProperty("w").GetInt32() > 1072, "Oversized image must get a page wider than 1072 pt so it is never shrunk");
+            Assert.Equal(1, pages[1].GetProperty("img_sizes").GetArrayLength());
+            Assert.True(pages[1].GetProperty("img_sizes")[0][0].GetInt32() >= 1200, "Oversized image width must not be shrunk");
+            Assert.Contains("page-02-fig-1.png", pages[1].GetProperty("text")[0].GetString());
+            // Page 3: slide 3 image after slide 2
+            Assert.Contains("page-03-fig-1.png", pages[2].GetProperty("text")[0].GetString());
+        }
+        finally { try { Directory.Delete(work, true); } catch { } }
+    }
 }

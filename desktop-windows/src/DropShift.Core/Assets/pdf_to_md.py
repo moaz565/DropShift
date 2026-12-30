@@ -7,6 +7,7 @@ Usage:
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -21,6 +22,18 @@ HEADER_NOTE = (
     "The diagrams referenced below are attached as separate image files. "
     "Match them by filename. If one is missing, say so instead of guessing.\n\n"
 )
+COMBINED_PDF_NAME = "diagrams.pdf"
+COMBINED_HEADER_NOTE = (
+    f"The diagrams referenced below are combined inside {COMBINED_PDF_NAME}. "
+    "Match each reference by its filename label. If one is missing, say so instead of guessing.\n\n"
+)
+COMBINED_PAGE_W = 1072
+COMBINED_PAGE_H = 1072
+COMBINED_MARGIN = 16
+COMBINED_GAP_X = 16
+COMBINED_GAP_Y = 16
+COMBINED_LABEL_H = 18
+COMBINED_FONT_SIZE = 12
 HEADER_FRAC = 0.20  # top 20% of page counts as header zone
 FOOTER_FRAC = 0.88  # bottom 12% of page counts as footer zone
 
@@ -123,6 +136,119 @@ def is_only_repeated_hf_items(norm_line: str, repeated_hf_items: list[str]) -> b
     return False
 
 
+def pack_images_to_pdf(
+    out_dir: Path,
+    image_items: list[dict],
+    pdf_name: str = COMBINED_PDF_NAME,
+    page_w: int = COMBINED_PAGE_W,
+    page_h: int = COMBINED_PAGE_H,
+) -> tuple[int, int, dict[str, int]]:
+    """Pack images in strict slide order into one PDF (~page_w x page_h pt = px at 72 dpi).
+
+    Never shrinks or splits any image. Oversized images get their own page sized to fit.
+    Returns (pdf_page_count, pdf_bytes, image_filename -> 1-based pdf page number).
+    """
+    ordered = sorted(
+        image_items,
+        key=lambda it: (
+            it["page"],
+            1 if (it.get("fallback") or it.get("formula") or it.get("scanned")) else 0,
+            it["file"],
+        ),
+    )
+
+    pdf = pymupdf.open()
+    page_map: dict[str, int] = {}
+    margin = COMBINED_MARGIN
+    gap_x = COMBINED_GAP_X
+    gap_y = COMBINED_GAP_Y
+    label_h = COMBINED_LABEL_H
+    font_size = COMBINED_FONT_SIZE
+    usable_w = page_w - 2 * margin
+    usable_h = page_h - 2 * margin
+
+    def make_entry(item: dict) -> tuple[str, Path, int, int, int, int]:
+        fn = item["file"]
+        p = out_dir / fn
+        w = int(item["width"])
+        h = int(item["height"])
+        label_w = math.ceil(pymupdf.get_text_length(fn, fontname="helv", fontsize=font_size))
+        slot_w = max(w, label_w)
+        slot_h = h + label_h
+        return fn, p, w, h, slot_w, slot_h
+
+    def draw_item(page: pymupdf.Page, fn: str, p: Path, x: float, y: float, w: int, h: int) -> None:
+        # Label directly above the image
+        page.insert_text(
+            pymupdf.Point(x, y + font_size + 1),
+            fn,
+            fontname="helv",
+            fontsize=font_size,
+            color=(0.1, 0.1, 0.1),
+        )
+        img_rect = pymupdf.Rect(x, y + label_h, x + w, y + label_h + h)
+        # Subtle 0.5pt border so adjacent diagrams remain visually distinct
+        page.draw_rect(img_rect, color=(0.82, 0.82, 0.82), width=0.5)
+        page.insert_image(img_rect, filename=str(p), keep_proportion=True, overlay=True)
+
+    cur_page: pymupdf.Page | None = None
+    cur_x = float(margin)
+    cur_y = float(margin)
+    row_h = 0.0
+
+    for item in ordered:
+        fn, p, w, h, slot_w, slot_h = make_entry(item)
+        oversized = slot_w > usable_w or slot_h > usable_h
+
+        if oversized:
+            # Give oversized image its own page sized so it is NEVER shrunk or split.
+            ow = max(page_w, slot_w + 2 * margin)
+            oh = max(page_h, slot_h + 2 * margin)
+            solo = pdf.new_page(width=ow, height=oh)
+            draw_item(solo, fn, p, float(margin), float(margin), w, h)
+            page_map[fn] = len(pdf)
+            cur_page = None
+            cur_x = float(margin)
+            cur_y = float(margin)
+            row_h = 0.0
+            continue
+
+        if cur_page is None:
+            cur_page = pdf.new_page(width=page_w, height=page_h)
+            cur_x = float(margin)
+            cur_y = float(margin)
+            row_h = 0.0
+
+        # If it doesn't fit horizontally on the current row, wrap to the next row.
+        if cur_x > margin and cur_x + slot_w > page_w - margin:
+            cur_y += row_h + gap_y
+            cur_x = float(margin)
+            row_h = 0.0
+
+        # If it doesn't fit vertically on the current page, start a new page.
+        if cur_y + slot_h > page_h - margin:
+            cur_page = pdf.new_page(width=page_w, height=page_h)
+            cur_x = float(margin)
+            cur_y = float(margin)
+            row_h = 0.0
+
+        draw_item(cur_page, fn, p, cur_x, cur_y, w, h)
+        page_map[fn] = len(pdf)
+        cur_x += slot_w + gap_x
+        row_h = max(row_h, float(slot_h))
+
+    out_pdf = out_dir / pdf_name
+    pdf.save(str(out_pdf), deflate=True, garbage=3)
+    pdf_pages = len(pdf)
+    pdf.close()
+
+    # Remove individual PNGs so the output folder contains only name.md and diagrams.pdf.
+    for item in ordered:
+        (out_dir / item["file"]).unlink(missing_ok=True)
+
+    return pdf_pages, out_pdf.stat().st_size, page_map
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("input_pdf")
@@ -131,6 +257,7 @@ def main() -> int:
     parser.add_argument("--min-width", type=int, default=80)
     parser.add_argument("--min-height", type=int, default=60)
     parser.add_argument("--dup-threshold", type=int, default=3)
+    parser.add_argument("--combine-pdf", action="store_true")
     args = parser.parse_args()
 
     pdf_path = Path(args.input_pdf).resolve()
@@ -360,12 +487,26 @@ def main() -> int:
         cleaned = re.sub(r"(<br\s*/?>\s*)+$", "", cleaned, flags=re.IGNORECASE)
         return prefix + cleaned + suffix
 
+    total_imgs = len(kept_sizes)
+    combined_pdf_pages = 0
+    combined_pdf_bytes = 0
+    combined_page_map: dict[str, int] = {}
+    if args.combine_pdf and total_imgs > 0:
+        print(f"PROGRESS: Packing {total_imgs} diagrams into {COMBINED_PDF_NAME}", flush=True)
+        combined_pdf_pages, combined_pdf_bytes, combined_page_map = pack_images_to_pdf(out_dir, kept_sizes)
+
+    def format_img_ref(alt: str, filename: str) -> str:
+        if args.combine_pdf and filename in combined_page_map:
+            pdf_pg = combined_page_map[filename]
+            return f"**[{filename}]** *({COMBINED_PDF_NAME}, p. {pdf_pg})*"
+        return f"![{alt}]({filename})"
+
     def replace_link(match: re.Match) -> str:
         alt = match.group(1)
         raw_target = match.group(2).strip().strip("<>")
         base = os.path.basename(raw_target.replace("\\", "/"))
         if base in rename_map:
-            return f"![{alt}]({rename_map[base]})"
+            return format_img_ref(alt, rename_map[base])
         return ""
 
     # Assemble per-page Markdown with ## Slide N headings and inline fallback/formula/scanned images
@@ -404,7 +545,10 @@ def main() -> int:
         body = "\n".join(cleaned_lines)
         body = re.sub(r"\n{3,}", "\n\n", body).strip()
 
-        extras = page_extra_md.get(pg, [])
+        extras = [
+            IMG_LINK_RE.sub(lambda m: format_img_ref(m.group(1), os.path.basename(m.group(2).strip().strip("<>"))), e)
+            for e in page_extra_md.get(pg, [])
+        ]
         parts = [f"## Slide {pg}"]
         if body:
             parts.append(body)
@@ -412,9 +556,8 @@ def main() -> int:
         sections.append("\n\n".join(parts))
 
     md = "\n\n".join(sections).strip()
-    total_imgs = len(kept_sizes)
     if total_imgs > 0:
-        md = HEADER_NOTE + md
+        md = (COMBINED_HEADER_NOTE if args.combine_pdf else HEADER_NOTE) + md
     md = md + "\n"
 
     md_path = out_dir / f"{stem}.md"
@@ -433,6 +576,9 @@ def main() -> int:
         "raw_chars": raw_text_len,
         "md_file": md_path.name,
         "image_details": kept_sizes,
+        "combined_pdf": COMBINED_PDF_NAME if (args.combine_pdf and total_imgs > 0) else None,
+        "combined_pdf_pages": combined_pdf_pages,
+        "combined_pdf_bytes": combined_pdf_bytes,
     }
     print("RESULT:" + json.dumps(summary), flush=True)
     return 0

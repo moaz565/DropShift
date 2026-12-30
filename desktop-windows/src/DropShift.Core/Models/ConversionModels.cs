@@ -91,6 +91,7 @@ public sealed record UserPreferences
     public string GhostscriptPath { get; init; } = "";
     public string LibreOfficePath { get; init; } = "";
     public string PdfMdPythonPath { get; init; } = "";           // optional manual override for python.exe with pymupdf4llm
+    public bool PdfMdCombineDiagrams { get; init; } = false;     // pack pdf-md images into one diagrams.pdf
     public Dictionary<string, ConversionOptions> LastOptionsByTarget { get; init; } = new(StringComparer.OrdinalIgnoreCase);
 }
 

@@ -33,6 +33,7 @@ public partial class SettingsWindow : Window
         ConflictCombo.SelectedIndex = (int)_prefs.Defaults.ConflictPolicy;
         BatchBox.Value = _prefs.BatchWindowMs;
         ShowAfterBox.Value = _prefs.ShowProgressAfterMs;
+        PdfMdCombineDiagramsCheck.IsChecked = _prefs.PdfMdCombineDiagrams;
 
         using var k = Registry.CurrentUser.OpenSubKey(@"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32");
         ClassicMenuCheck.IsChecked = k is not null;
@@ -164,6 +165,7 @@ public partial class SettingsWindow : Window
                 Defaults = _prefs.Defaults with { ConflictPolicy = (ConflictPolicy)Math.Max(0, ConflictCombo.SelectedIndex) },
                 BatchWindowMs = (int)(BatchBox.Value ?? 400),
                 ShowProgressAfterMs = (int)(ShowAfterBox.Value ?? 600),
+                PdfMdCombineDiagrams = PdfMdCombineDiagramsCheck.IsChecked == true,
             };
             SettingsStore.Save(_prefs);
             ContextMenuRegistrar.SetClassicWindows11Menu(ClassicMenuCheck.IsChecked == true);

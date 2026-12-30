@@ -140,8 +140,10 @@ internal static class Program
             {
                 try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{ok.OutputPath}\"") { UseShellExecute = true }); } catch { }
                 var totalImgs = results.Where(r => r.Success).Sum(r => r.ImageCount);
-                var msg = $"Saved Markdown + {totalImgs} {(totalImgs == 1 ? "diagram image" : "diagram images")} to:\n{ok.OutputPath}";
-                if (totalImgs > 15) msg += "\n\nWarning: More than 15 images were saved. Check the folder before attaching everything to an AI chat.";
+                var msg = prefs.PdfMdCombineDiagrams && totalImgs > 0
+                    ? $"Saved Markdown + diagrams.pdf ({totalImgs} {(totalImgs == 1 ? "diagram" : "diagrams")}) to:\n{ok.OutputPath}"
+                    : $"Saved Markdown + {totalImgs} {(totalImgs == 1 ? "diagram image" : "diagram images")} to:\n{ok.OutputPath}";
+                if (!prefs.PdfMdCombineDiagrams && totalImgs > 15) msg += "\n\nWarning: More than 15 images were saved. Check the folder before attaching everything to an AI chat.";
                 Ui.Info(msg);
             }
         }

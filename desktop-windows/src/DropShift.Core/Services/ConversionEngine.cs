@@ -357,11 +357,14 @@ public sealed class ConversionEngine
 
             var imageCount = 0;
             string? lastError = null;
-            var args = new[]
+            var argsList = new List<string>
             {
                 scriptPath, fullInput, outTmpDir,
                 "--dpi", dpi.ToString(System.Globalization.CultureInfo.InvariantCulture)
             };
+            if (prefs.PdfMdCombineDiagrams)
+                argsList.Add("--combine-pdf");
+            var args = argsList;
 
             ProcessResult res;
             try
