@@ -1,0 +1,23 @@
+# Build outputs & release artifacts
+bin/
+obj/
+dist/
+publish/
+*.zip
+
+# Test generated fixtures & outputs
+desktop-windows/tests/fixtures/output/
+desktop-windows/tests/e2e/out/
+
+# IDE & OS files
+.vs/
+.vscode/
+*.user
+*.suo
+Thumbs.db
+Desktop.ini
+
+# Logs & temp files
+*.log
+*.tmp
+*.part-*

@@ -1,5 +1,7 @@
 # DropShift for Windows
 
+> See the main repository [README.md](../README.md) for the full overview, release downloads, and PDF-to-Markdown (`diagrams.pdf`) documentation.
+
 Right-click a file in Explorer, choose **Convert with DropShift**, pick a format. Nothing runs in the background:
 Explorer starts a small exe, it converts, it exits. Personal tool for one user on one PC (no signing, no hardening, no distribution).
 
