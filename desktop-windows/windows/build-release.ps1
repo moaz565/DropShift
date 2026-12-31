@@ -23,9 +23,11 @@ if (Test-Path $ZipPath)  { Remove-Item -Force $ZipPath }
 New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 
 $sc = if ($SelfContained) { "true" } else { "false" }
+# For self-contained builds, disable PublishSingleFile so DropShift.Cli and DropShift.App share ONE .NET runtime instead of bundling two copies.
+$singleFile = if ($SelfContained) { "false" } else { "true" }
 foreach ($proj in @("DropShift.Cli", "DropShift.App")) {
-    Write-Host "Publishing $proj ($Variant) ..."
-    dotnet publish "$DesktopRoot\src\$proj\$proj.csproj" -c Release -r win-x64 --self-contained $sc -o $StageDir
+    Write-Host "Publishing $proj ($Variant, SingleFile=$singleFile) ..."
+    dotnet publish "$DesktopRoot\src\$proj\$proj.csproj" -c Release -r win-x64 --self-contained $sc -p:PublishSingleFile=$singleFile -o $StageDir
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed for $proj" }
 }
 
