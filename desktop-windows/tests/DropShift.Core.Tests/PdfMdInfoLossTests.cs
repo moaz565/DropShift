@@ -446,4 +446,60 @@ print(json.dumps(dims))
         }
         finally { try { Directory.Delete(work, true); } catch { } }
     }
+
+    [Fact]
+    public void DroppedSlideTitle_IsRestoredFirstAsHeading_WithoutDuplicatesOrHeaders()
+    {
+        var py = FindPython();
+        if (py is null) return;
+
+        var work = Path.Combine(Path.GetTempPath(), "dropshift-tdd-titles-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(work);
+        try
+        {
+            var pdf = Path.Combine(work, "dropped_titles.pdf");
+            var outDir = Path.Combine(work, "out");
+            var gen = """
+import pymupdf, sys
+doc = pymupdf.open()
+for idx in range(1, 3):
+    p = doc.new_page(width=1920, height=1080)
+    # Large bold title above a big diagram (exact layout that causes pymupdf4llm to drop Page 1 title)
+    p.insert_text((139, 235), f"Information Gain of Feature {idx}", fontsize=66, fontname="hebo")
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 1200, 560), False)
+    for y in range(560):
+        for x in range(1200):
+            pix.set_pixel(x, y, (235, 240, 245))
+    p.insert_image(pymupdf.Rect(140, 300, 1700, 960), stream=pix.tobytes("png"))
+doc.save(sys.argv[1])
+doc.close()
+""";
+            var (gCode, _, gErr) = RunPy(py, "-c", gen, pdf);
+            Assert.True(gCode == 0, gErr);
+
+            var (code, stdout, stderr) = RunPy(py, FindScript(), pdf, outDir);
+            Assert.True(code == 0, stderr + stdout);
+
+            var md = File.ReadAllText(Path.Combine(outDir, "dropped_titles.md"));
+
+            for (int i = 1; i <= 2; i++)
+            {
+                var title = $"Information Gain of Feature {i}";
+                var marker = $"## Slide {i}";
+                var start = md.IndexOf(marker, StringComparison.Ordinal);
+                Assert.True(start >= 0, $"Missing {marker}");
+                var next = i < 2 ? md.IndexOf($"## Slide {i + 1}", start, StringComparison.Ordinal) : md.Length;
+                var section = md[start..next];
+
+                // Title must be present exactly ONCE, as a heading, before the image
+                var occurrences = section.Split(title).Length - 1;
+                Assert.Equal(1, occurrences);
+                var lines = section.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                var firstContent = lines.Skip(1).FirstOrDefault()?.Trim() ?? "";
+                Assert.StartsWith("#", firstContent);
+                Assert.Contains(title, firstContent);
+            }
+        }
+        finally { try { Directory.Delete(work, true); } catch { } }
+    }
 }

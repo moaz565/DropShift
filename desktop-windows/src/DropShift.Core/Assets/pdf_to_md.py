@@ -138,6 +138,146 @@ def normalize_line(line: str) -> str:
     return re.sub(r"\s+", " ", line).strip()
 
 
+def alpha_key(text: str) -> str:
+    """Strip Markdown/HTML markup, whitespace, and punctuation for robust text-presence comparison."""
+    s = re.sub(r"<!--.*?-->", " ", text)
+    s = re.sub(r"<br\s*/?>", " ", s, flags=re.IGNORECASE)
+    s = re.sub(r"<[^>]+>", " ", s)
+    s = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", s)
+    s = re.sub(r"[#*_`~>]", "", s)
+    s = s.lower()
+    return re.sub(r"[^a-z0-9\u0600-\u06ff]+", "", s)
+
+
+def is_page_number_line(norm_line: str) -> bool:
+    """True for footer/header slide page numbers like '2 / 36', 'Page 3 of 10', or '4'."""
+    return bool(
+        re.fullmatch(r"\d+\s*(?:/|of)\s*\d+", norm_line, flags=re.IGNORECASE)
+        or re.fullmatch(r"page\s+\d+(?:\s+of\s+\d+)?", norm_line, flags=re.IGNORECASE)
+        or re.fullmatch(r"\d+", norm_line)
+    )
+
+
+def extract_page_text_lines(page: pymupdf.Page) -> list[dict]:
+    """Return text-layer lines in reading order with bbox, max font size, and bold flag."""
+    items: list[dict] = []
+    info = page.get_text("dict", sort=True)
+    for block in info.get("blocks", []):
+        if block.get("type") != 0:
+            continue
+        for line in block.get("lines", []):
+            spans = line.get("spans", [])
+            txt = normalize_line("".join(s.get("text", "") for s in spans))
+            if not txt:
+                continue
+            x0, y0, x1, y1 = line.get("bbox", (0.0, 0.0, 0.0, 0.0))
+            max_sz = max((float(s.get("size", 0.0)) for s in spans), default=0.0)
+            is_bold = any(bool(s.get("flags", 0) & 16) for s in spans)
+            items.append({
+                "text": txt,
+                "x0": x0,
+                "y0": y0,
+                "x1": x1,
+                "y1": y1,
+                "size": max_sz,
+                "bold": is_bold,
+            })
+    items.sort(key=lambda it: (round(it["y0"] / 4.0) * 4.0, it["x0"]))
+    return items
+
+
+def reconcile_missing_lines(
+    body: str,
+    text_lines: list[dict],
+    page_h: float,
+    body_set: set[str],
+    repeated_hf_items: list[str],
+    doc_median_font_size: float,
+) -> tuple[str, list[str]]:
+    """Restore text-layer lines dropped by pymupdf4llm (titles first as headings, body lines in reading order).
+
+    Never restores repeated header/footer items or footer/header page numbers, and never duplicates text
+    already present in the slide section.
+    """
+    if not text_lines:
+        return body, []
+
+    header_y = page_h * HEADER_FRAC
+    footer_y = page_h * FOOTER_FRAC
+    existing_alpha = alpha_key(body)
+
+    missing_items: list[dict] = []
+    for it in text_lines:
+        txt = it["text"]
+        in_hf_zone = (it["y1"] <= header_y) or (it["y0"] >= footer_y)
+        if in_hf_zone and is_page_number_line(txt):
+            continue
+        if repeated_hf_items and txt not in body_set and is_only_repeated_hf_items(txt, repeated_hf_items):
+            continue
+        key = alpha_key(txt)
+        if len(key) < 3:
+            continue
+        if key in existing_alpha:
+            continue
+        missing_items.append({**it, "key": key})
+
+    if not missing_items:
+        return body, []
+
+    # Classify title vs body lines using font size / bold + top-of-slide position.
+    body_lines = body.splitlines()
+    body_line_alphas = [alpha_key(bl) for bl in body_lines]
+    restored_labels: list[str] = []
+    top_headings: list[str] = []
+    other_missing: list[dict] = []
+
+    for it in missing_items:
+        is_top = it["y0"] <= page_h * 0.30
+        is_large = doc_median_font_size > 0 and it["size"] >= doc_median_font_size * 1.25
+        is_title = is_top and (is_large or (it["bold"] and (doc_median_font_size <= 0 or it["size"] >= doc_median_font_size)))
+        if is_title:
+            top_headings.append(f"### {it['text']}")
+            restored_labels.append(it["text"])
+        else:
+            other_missing.append(it)
+
+    # Insert non-title missing lines in reading order relative to existing Markdown lines.
+    if other_missing:
+        # Build quick lookup from PDF y0 to line alpha for lines that ARE present in body
+        present_after_anchors: list[tuple[float, str]] = [
+            (it["y0"], alpha_key(it["text"]))
+            for it in text_lines
+            if len(alpha_key(it["text"])) >= 3 and alpha_key(it["text"]) in existing_alpha
+        ]
+        # Process from bottom to top so inserted indices remain valid.
+        for it in reversed(other_missing):
+            insert_at = len(body_lines)
+            for ay0, akey in present_after_anchors:
+                if ay0 <= it["y0"]:
+                    continue
+                idx = next((i for i, bla in enumerate(body_line_alphas) if akey and akey in bla), None)
+                if idx is not None:
+                    insert_at = idx
+                    break
+            body_lines.insert(insert_at, it["text"])
+            body_line_alphas.insert(insert_at, it["key"])
+            # Also update anchors so consecutive missing lines stay in order.
+            restored_labels.append(it["text"])
+        # Restore reporting order (top-to-bottom)
+        heading_count = len(top_headings)
+        restored_labels = restored_labels[:heading_count] + list(reversed(restored_labels[heading_count:]))
+
+    rebuilt_parts: list[str] = []
+    if top_headings:
+        rebuilt_parts.extend(top_headings)
+    rebuilt_body = "\n".join(body_lines).strip()
+    if rebuilt_body:
+        rebuilt_parts.append(rebuilt_body)
+    merged = "\n\n".join(rebuilt_parts)
+    merged = re.sub(r"\n{3,}", "\n\n", merged).strip()
+    return merged, restored_labels
+
+
 def find_stacked_fraction_rects(page: pymupdf.Page) -> list[pymupdf.Rect]:
     """Return bounding rects of horizontal fraction bars that have text directly above AND below."""
     words = page.get_text("words")
@@ -411,6 +551,28 @@ def main() -> int:
                 scanned_pages.append(pg)
     scanned_set = set(scanned_pages)
 
+    # Collect text-layer lines per page (for restoring lines dropped by pymupdf4llm)
+    # and document-wide median body font size so title-only slides are classified accurately.
+    page_text_lines: dict[int, list[dict]] = {}
+    page_heights: dict[int, float] = {}
+    all_body_font_sizes: list[float] = []
+    for pg in range(1, page_count + 1):
+        p = doc[pg - 1]
+        ph = float(p.rect.height)
+        page_heights[pg] = ph
+        tlines = extract_page_text_lines(p)
+        page_text_lines[pg] = tlines
+        hy = ph * HEADER_FRAC
+        fy = ph * FOOTER_FRAC
+        for it in tlines:
+            if it["y1"] > hy and it["y0"] < fy and it["size"] > 0:
+                all_body_font_sizes.append(it["size"])
+    if all_body_font_sizes:
+        all_body_font_sizes.sort()
+        doc_median_font_size = all_body_font_sizes[len(all_body_font_sizes) // 2]
+    else:
+        doc_median_font_size = 0.0
+
     # Fix 2: collect header/footer vs body text lines strictly from PDF coordinates.
     page_hf_lines: dict[int, set[str]] = {}
     page_body_lines: dict[int, set[str]] = {}
@@ -670,6 +832,7 @@ def main() -> int:
     # Assemble per-page Markdown with ## Slide N headings and inline fallback/formula/scanned images
     sections: list[str] = []
     removed_hf_count = 0
+    restored_by_page: dict[str, list[str]] = {}
     for idx, ch in enumerate(chunks, 1):
         pg = idx
         text = ch.get("text", "")
@@ -706,6 +869,18 @@ def main() -> int:
         body = "\n".join(cleaned_lines)
         body = re.sub(r"\n{3,}", "\n\n", body).strip()
 
+        # Reconcile any PDF text-layer lines dropped by pymupdf4llm (e.g. slide titles above big images).
+        body, restored = reconcile_missing_lines(
+            body,
+            page_text_lines.get(pg, []),
+            page_heights.get(pg, 0.0),
+            body_set,
+            repeated_hf_items,
+            doc_median_font_size,
+        )
+        if restored:
+            restored_by_page[str(pg)] = restored
+
         extras = [
             IMG_LINK_RE.sub(lambda m: format_img_ref(m.group(1), os.path.basename(m.group(2).strip().strip("<>"))), e)
             for e in page_extra_md.get(pg, [])
@@ -733,6 +908,7 @@ def main() -> int:
         "dropped_dups": dropped_dups,
         "dropped_tiny": dropped_tiny,
         "removed_nav_lines": removed_hf_count,
+        "restored_lines": restored_by_page,
         "fallback_pages": fallback_pages,
         "formula_pages": formula_pages,
         "scanned_pages": scanned_pages,
