@@ -123,10 +123,11 @@ public static class ContextMenuRegistrar
         var engines = new EngineManager(prefs);
         var gsAvailable = engines.ResolveGhostscript() is not null;
         var pdfMdAvailable = engines.ResolvePdfMdPython() is not null;
-        bool IsTargetHidden(string targetId) =>
+        var officePptAvailable = engines.HasPresentationOfficeEngine();
+        bool IsTargetHidden(string targetId, FileCategory category = FileCategory.Unknown) =>
             prefs.HiddenTargets.Contains(targetId)
             || (targetId == "pdf-compress" && !gsAvailable)
-            || (targetId == "pdf-md" && !pdfMdAvailable);
+            || (targetId == "pdf-md" && (!pdfMdAvailable || (category == FileCategory.Office && !officePptAvailable)));
 
         void AddMenuTree(string parentKey, string probe, FileCategory category, bool excludeSameFormat)
         {
@@ -144,14 +145,14 @@ public static class ContextMenuRegistrar
 
             foreach (var t in FormatRouter.GetValidTargets(new[] { probe }, excludeSameFormat))
             {
-                if (t.OptionsOnly || IsTargetHidden(t.Id)) continue;
+                if (t.OptionsOnly || IsTargetHidden(t.Id, category)) continue;
                 AddVerbPlan(keys, parentKey, $"{n++:00}_{t.Id}", t.Label, $"\"{cli}\" --to {t.Id} \"%1\"", isPlayer);
             }
             // "Merge" is only valid for 2+ files, so GetValidTargets hides it for one path; Explorer decides at click time.
-            if (category == FileCategory.Pdf && !IsTargetHidden("pdf-merge"))
+            if (category == FileCategory.Pdf && !IsTargetHidden("pdf-merge", category))
                 AddVerbPlan(keys, parentKey, $"{n++:00}_pdf-merge", "Merge selected PDFs", $"\"{cli}\" --to pdf-merge \"%1\"", isPlayer);
 
-            foreach (var p in prefs.Presets.Where(p => p.EnabledInMenu && !IsTargetHidden(p.TargetFormat) && p.Categories.Contains(category)))
+            foreach (var p in prefs.Presets.Where(p => p.EnabledInMenu && !IsTargetHidden(p.TargetFormat, category) && p.Categories.Contains(category)))
                 AddVerbPlan(keys, parentKey, $"{n++:00}_{p.Id}", p.Label, $"\"{cli}\" --preset {p.Id} \"%1\"", isPlayer);
         }
 

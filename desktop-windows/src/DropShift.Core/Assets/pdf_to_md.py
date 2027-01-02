@@ -27,6 +27,9 @@ COMBINED_HEADER_NOTE = (
     f"The diagrams referenced below are combined inside {COMBINED_PDF_NAME}. "
     "Match each reference by its filename label. If one is missing, say so instead of guessing.\n\n"
 )
+LIBREOFFICE_NOTE = (
+    "> **Note:** Converted with LibreOffice — equations may be missing, check them against the original slides.\n\n"
+)
 COMBINED_PAGE_W = 1072
 COMBINED_PAGE_H = 1072
 COMBINED_MARGIN = 16
@@ -34,8 +37,87 @@ COMBINED_GAP_X = 16
 COMBINED_GAP_Y = 16
 COMBINED_LABEL_H = 18
 COMBINED_FONT_SIZE = 12
+TARGET_SLIDE_WIDTH = 1400  # raised from 1100 so small summary/equation labels (e.g. Lec 4 Slide 7) stay readable
+MAX_IMAGE_SIDE = 1568
 HEADER_FRAC = 0.20  # top 20% of page counts as header zone
 FOOTER_FRAC = 0.88  # bottom 12% of page counts as footer zone
+
+
+def target_zoom_for_page(
+    page: pymupdf.Page,
+    dpi: int = 150,
+    target_width: int = TARGET_SLIDE_WIDTH,
+    max_side: int = MAX_IMAGE_SIDE,
+) -> float:
+    """Scale factor = min(dpi/72, target_width/pw, max_side/max(pw, ph)) so nothing upscales past dpi or exceeds max_side."""
+    pw, ph = page.rect.width, page.rect.height
+    if pw <= 0 or ph <= 0:
+        return dpi / 72.0
+    return min(dpi / 72.0, target_width / pw, max_side / max(pw, ph))
+
+
+def is_tiny_relative(
+    w: int,
+    h: int,
+    pg_px_w: float,
+    pg_px_h: float,
+    is_dup: bool,
+    fallback_min_w: int,
+    fallback_min_h: int,
+) -> bool:
+    """Relative tiny-image filter so behavior matches across small (Beamer) and large (PowerPoint 1080p) slides."""
+    if pg_px_w <= 0 or pg_px_h <= 0:
+        return (w < fallback_min_w) or (h < fallback_min_h)
+    wf = w / pg_px_w
+    hf = h / pg_px_h
+    # 1. Tiny icon / dot / bullet
+    if wf < 0.08 or hf < 0.055:
+        return True
+    # 2. Ultra-thin full-width/full-height decorative strip/bar (e.g. 928x43 header rule)
+    if (wf > 0.70 and hf < 0.10) or (hf > 0.70 and wf < 0.10):
+        return True
+    # 3. Repeated small logo/header badge (e.g. university logo repeated across slides)
+    if is_dup and hf < 0.115 and wf < 0.25:
+        return True
+    return False
+
+
+def save_page_capped(
+    page: pymupdf.Page,
+    out_path: Path,
+    dpi: int = 150,
+    target_width: int = TARGET_SLIDE_WIDTH,
+    max_side: int = MAX_IMAGE_SIDE,
+) -> tuple[int, int]:
+    """Render a full PDF page scaled by min(dpi/72, target_width/page_w, max_side/max_side_pt)."""
+    zoom = target_zoom_for_page(page, dpi, target_width, max_side)
+    pm = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
+    pm.save(str(out_path))
+    w, h = pm.width, pm.height
+    pm = None
+    return w, h
+
+
+def cap_image_file(path: Path, max_side: int = MAX_IMAGE_SIDE) -> tuple[int, int]:
+    """Downscale an existing PNG so its longest side <= max_side px using PyMuPDF (never upscales)."""
+    pm = pymupdf.Pixmap(str(path))
+    w, h = pm.width, pm.height
+    pm = None
+    longest = max(w, h)
+    if longest <= max_side:
+        return w, h
+    scale = max_side / longest
+    new_w = max(1, round(w * scale))
+    new_h = max(1, round(h * scale))
+    tmp_doc = pymupdf.open()
+    pg = tmp_doc.new_page(width=new_w, height=new_h)
+    pg.insert_image(pg.rect, filename=str(path), keep_proportion=True)
+    scaled = pg.get_pixmap(matrix=pymupdf.Matrix(1, 1), alpha=False)
+    scaled.save(str(path))
+    sw, sh = scaled.width, scaled.height
+    scaled = None
+    tmp_doc.close()
+    return sw, sh
 
 
 def sha256_file(path: Path) -> str:
@@ -62,23 +144,59 @@ def find_stacked_fraction_rects(page: pymupdf.Page) -> list[pymupdf.Rect]:
     if not words:
         return []
     page_h = page.rect.height
+    # Scale thresholds for large slides (e.g. PowerPoint 1920x1080 pt) while keeping small PDFs unchanged.
+    scale = max(1.0, page_h / 540.0)
     rects: list[pymupdf.Rect] = []
     for d in page.get_drawings():
         r = d.get("rect")
         if not r:
             continue
-        if r.height <= 2.0 and 6 <= r.width <= 300 and 80 < r.y0 < page_h - 30:
+        if (
+            r.height <= 2.0 * scale
+            and 6 * scale <= r.width <= 300 * scale
+            and 80 * scale < r.y0 < page_h - 30 * scale
+        ):
             above = any(
-                r.x0 - 4 <= (wx0 + wx1) / 2 <= r.x1 + 4 and r.y0 - 22 <= wy1 <= r.y0 + 3
+                wx1 >= r.x0 - 4 * scale and wx0 <= r.x1 + 4 * scale
+                and r.y0 - 22 * scale <= wy1 <= r.y0 + 3 * scale
                 for wx0, wy0, wx1, wy1, *_ in words
             )
             below = any(
-                r.x0 - 4 <= (wx0 + wx1) / 2 <= r.x1 + 4 and r.y1 - 3 <= wy0 <= r.y1 + 22
+                wx1 >= r.x0 - 4 * scale and wx0 <= r.x1 + 4 * scale
+                and r.y1 - 3 * scale <= wy0 <= r.y1 + 22 * scale
                 for wx0, wy0, wx1, wy1, *_ in words
             )
             if above and below:
-                rects.append(pymupdf.Rect(r.x0 - 2, r.y0 - 12, r.x1 + 2, r.y1 + 12))
+                rects.append(pymupdf.Rect(r.x0 - 2 * scale, r.y0 - 12 * scale, r.x1 + 2 * scale, r.y1 + 12 * scale))
     return rects
+
+
+def has_corrupted_math_glyphs(page: pymupdf.Page) -> bool:
+    """True when a page uses a math font and contains corrupted ToUnicode glyphs (e.g. PowerPoint CambriaMath -> U+0D80..U+0DFF)."""
+    info = page.get_text("dict")
+    has_math_font = any(
+        any(k in s.get("font", "").lower() for k in ("math", "symbol", "mte"))
+        for b in info.get("blocks", []) if b.get("type") == 0
+        for l in b.get("lines", [])
+        for s in l.get("spans", [])
+    )
+    if not has_math_font:
+        return False
+    txt = page.get_text()
+    return any((0x0D80 <= ord(c) <= 0x0DFF) or c == "\ufffd" for c in txt)
+
+
+def has_lost_body_text(page: pymupdf.Page, raw_page_text: str) -> bool:
+    """True when a slide lost its body text from the PDF layer (e.g. LibreOffice OMML leaving only title + lone bullet)."""
+    lines = [l.strip() for l in raw_page_text.splitlines() if l.strip()]
+    if not lines:
+        return False
+    has_lone_bullet = any(re.fullmatch(r"[•◦▪▸►·]", l) for l in lines)
+    return (
+        has_lone_bullet
+        and len(raw_page_text.strip()) < 100
+        and (bool(page.get_images(full=False)) or bool(page.get_drawings()))
+    )
 
 
 def rect_inside_any(rect: pymupdf.Rect, boxes: list[pymupdf.Rect], tol: float = 4.0) -> bool:
@@ -258,6 +376,7 @@ def main() -> int:
     parser.add_argument("--min-height", type=int, default=60)
     parser.add_argument("--dup-threshold", type=int, default=3)
     parser.add_argument("--combine-pdf", action="store_true")
+    parser.add_argument("--libreoffice-note", action="store_true")
     args = parser.parse_args()
 
     pdf_path = Path(args.input_pdf).resolve()
@@ -310,13 +429,19 @@ def main() -> int:
         reverse=True,
     )
 
+    # Scale diagram extraction by page size (~TARGET_SLIDE_WIDTH px wide, hard-capped at MAX_IMAGE_SIDE px),
+    # never upscaling crops or full pages above args.dpi.
+    page_target_zooms = [target_zoom_for_page(doc[pg - 1], args.dpi) for pg in range(1, page_count + 1)]
+    median_zoom = sorted(page_target_zooms)[len(page_target_zooms) // 2] if page_target_zooms else (args.dpi / 72.0)
+    extract_dpi = min(args.dpi, max(1, round(median_zoom * 72.0)))
+
     print(f"PROGRESS: Extracting Markdown and figures ({page_count} pages)", flush=True)
     chunks = pymupdf4llm.to_markdown(
         str(pdf_path),
         write_images=True,
         image_path=str(out_dir),
         image_format="png",
-        dpi=args.dpi,
+        dpi=extract_dpi,
         header=False,
         footer=False,
         use_ocr=False,
@@ -335,8 +460,15 @@ def main() -> int:
         dims[p.name] = (pm.width, pm.height)
         pm = None
 
-    # Fix 1: drop tiny/thin strips first, then for repeated NON-TINY images keep ONE copy
-    # and link every slide that used it to that single kept file.
+    # Precompute expected page pixel sizes at extract_dpi for relative tiny-image filtering.
+    zoom = extract_dpi / 72.0
+    page_px_sizes: dict[int, tuple[float, float]] = {
+        pg: (doc[pg - 1].rect.width * zoom, doc[pg - 1].rect.height * zoom)
+        for pg in range(1, page_count + 1)
+    }
+
+    # Fix 1: drop tiny/thin strips first (relative to page size), then for repeated NON-TINY images
+    # keep ONE copy and link every slide that used it to that single kept file.
     canonical_by_hash: dict[str, str] = {}
     rename_map: dict[str, str] = {}
     kept_sizes: list[dict] = []
@@ -360,8 +492,10 @@ def main() -> int:
         name = p.name
         w, h = dims[name]
         pg, box_idx = parse_page_and_box(name)
-        is_tiny = (w < args.min_width) or (h < args.min_height)
         hval = hashes[name]
+        is_dup = hash_counts[hval] >= args.dup_threshold
+        pg_px_w, pg_px_h = page_px_sizes.get(pg, (0.0, 0.0)) if pg is not None else (0.0, 0.0)
+        is_tiny = is_tiny_relative(w, h, pg_px_w, pg_px_h, is_dup, args.min_width, args.min_height)
 
         # Skip individual image crops from scanned pages (whole page is saved cleanly as page-XX-scanned.png)
         if pg is not None and pg in scanned_set:
@@ -370,8 +504,8 @@ def main() -> int:
 
         if is_tiny:
             dropped_tiny += 1
-            is_dup = hash_counts[hval] >= args.dup_threshold
-            if not is_dup and pg is not None and not (w > 400 and h < 60):
+            is_strip = pg_px_w > 0 and pg_px_h > 0 and (w / pg_px_w > 0.70 and h / pg_px_h < 0.10)
+            if not is_dup and pg is not None and not is_strip:
                 dropped_tiny_nondup_pages.add(pg)
             p.unlink(missing_ok=True)
             continue
@@ -397,19 +531,16 @@ def main() -> int:
             kept_pages.add(pg)
             record_kept_box(pg, box_idx)
 
-    # Save scanned pages (pages with no text but image/drawing content)
+    # Save scanned pages (pages with no text but image/drawing content), capped at args.dpi and page size.
     page_extra_md: dict[int, list[str]] = {}
-    zoom = args.dpi / 72.0
     for pg in scanned_pages:
         page = doc[pg - 1]
-        pm = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
         fn = f"page-{pg:02d}-scanned.png"
-        pm.save(str(out_dir / fn))
-        kept_sizes.append({"file": fn, "width": pm.width, "height": pm.height, "page": pg, "fallback": False, "formula": False, "scanned": True})
+        pw, ph = save_page_capped(page, out_dir / fn, args.dpi)
+        kept_sizes.append({"file": fn, "width": pw, "height": ph, "page": pg, "fallback": False, "formula": False, "scanned": True})
         page_extra_md.setdefault(pg, []).append(
             f"![Slide {pg} (scanned page)]({fn})\n*Note: This page appears to be scanned (no selectable text found; OCR is not enabled).*"
         )
-        pm = None
 
     # Fallback: pages where non-duplicate, non-strip crops were all dropped as too small
     fallback_pages = sorted(
@@ -419,37 +550,64 @@ def main() -> int:
     fallback_set = set(fallback_pages)
     for pg in fallback_pages:
         page = doc[pg - 1]
-        pm = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
         fn = f"page-{pg:02d}-full.png"
-        pm.save(str(out_dir / fn))
-        kept_sizes.append({"file": fn, "width": pm.width, "height": pm.height, "page": pg, "fallback": True, "formula": False, "scanned": False})
+        pw, ph = save_page_capped(page, out_dir / fn, args.dpi)
+        kept_sizes.append({"file": fn, "width": pw, "height": ph, "page": pg, "fallback": True, "formula": False, "scanned": False})
         page_extra_md.setdefault(pg, []).append(f"![Slide {pg} diagram]({fn})")
-        pm = None
 
     # Fix 3: stacked-fraction formula check runs even if the page already has a diagram,
     # unless every detected fraction rect is inside a saved image bbox on that page.
+    # Also flag pages with corrupted math font glyphs or lost slide body text (e.g. LibreOffice OMML).
     formula_pages: list[int] = []
     for pg in range(1, page_count + 1):
         if pg in fallback_set or pg in scanned_set:
             continue
         page = doc[pg - 1]
-        frac_rects = find_stacked_fraction_rects(page)
-        if not frac_rects:
+        raw_pg_text = page.get_text()
+        bad_math = has_corrupted_math_glyphs(page)
+        lost_body = has_lost_body_text(page, raw_pg_text)
+        need_formula_img = bad_math or lost_body
+        if not need_formula_img:
+            frac_rects = find_stacked_fraction_rects(page)
+            if frac_rects:
+                saved_boxes = kept_box_rects_by_page.get(pg, [])
+                if not (saved_boxes and all(rect_inside_any(fr, saved_boxes) for fr in frac_rects)):
+                    need_formula_img = True
+        if not need_formula_img:
             continue
-        saved_boxes = kept_box_rects_by_page.get(pg, [])
-        if saved_boxes and all(rect_inside_any(fr, saved_boxes) for fr in frac_rects):
-            continue
-        pm = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
         fn = f"page-{pg:02d}-formula.png"
-        pm.save(str(out_dir / fn))
-        kept_sizes.append({"file": fn, "width": pm.width, "height": pm.height, "page": pg, "fallback": False, "formula": True, "scanned": False})
-        page_extra_md.setdefault(pg, []).append(
-            f"![Slide {pg} formulas]({fn})\n*Note: check formulas against this image.*"
+        pw, ph = save_page_capped(page, out_dir / fn, args.dpi)
+        kept_sizes.append({"file": fn, "width": pw, "height": ph, "page": pg, "fallback": False, "formula": True, "scanned": False})
+        note = (
+            "*Note: slide text appears missing from the PDF layer; check formulas and text against this image.*"
+            if lost_body
+            else "*Note: check formulas against this image.*"
         )
+        page_extra_md.setdefault(pg, []).append(f"![Slide {pg} formulas]({fn})\n{note}")
         formula_pages.append(pg)
-        pm = None
 
     doc.close()
+
+    # Do not keep/emit individual diagram crops from slides that already have a full-page image
+    # (scanned, fallback, or formula), unless a non-full-page slide shares that canonical duplicate.
+    full_page_set = scanned_set | fallback_set | set(formula_pages)
+    needed_by_non_full: set[str] = set()
+    for raw_name, canon_name in rename_map.items():
+        rpg, _ = parse_page_and_box(raw_name)
+        if rpg is not None and rpg not in full_page_set:
+            needed_by_non_full.add(canon_name)
+
+    filtered_sizes: list[dict] = []
+    for entry in kept_sizes:
+        is_crop = not (entry["fallback"] or entry["formula"] or entry["scanned"])
+        if is_crop and entry["page"] in full_page_set and entry["file"] not in needed_by_non_full:
+            (out_dir / entry["file"]).unlink(missing_ok=True)
+            continue
+        if is_crop:
+            cw, ch = cap_image_file(out_dir / entry["file"])
+            entry = {**entry, "width": cw, "height": ch}
+        filtered_sizes.append(entry)
+    kept_sizes = filtered_sizes
 
     def is_protected_line(stripped: str) -> bool:
         # Never drop Markdown headings (slide titles), list items (Contents), or image links.
@@ -515,7 +673,10 @@ def main() -> int:
     for idx, ch in enumerate(chunks, 1):
         pg = idx
         text = ch.get("text", "")
-        text = IMG_LINK_RE.sub(replace_link, text)
+        if pg in full_page_set:
+            text = IMG_LINK_RE.sub("", text)
+        else:
+            text = IMG_LINK_RE.sub(replace_link, text)
         body_set = page_body_lines.get(pg, set())
 
         in_picture_text = False
@@ -556,9 +717,12 @@ def main() -> int:
         sections.append("\n\n".join(parts))
 
     md = "\n\n".join(sections).strip()
+    prefix = ""
+    if args.libreoffice_note:
+        prefix += LIBREOFFICE_NOTE
     if total_imgs > 0:
-        md = (COMBINED_HEADER_NOTE if args.combine_pdf else HEADER_NOTE) + md
-    md = md + "\n"
+        prefix += (COMBINED_HEADER_NOTE if args.combine_pdf else HEADER_NOTE)
+    md = prefix + md + "\n"
 
     md_path = out_dir / f"{stem}.md"
     md_path.write_text(md, encoding="utf-8")

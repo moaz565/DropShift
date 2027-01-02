@@ -185,8 +185,9 @@ public partial class DropWindow : Window
         var pdfMdAvailable = false;
         if (allTargets.Any(t => t.Id == "pdf-md"))
         {
+            var hasPresentation = _files.Any(f => Path.GetExtension(f).ToLowerInvariant() is ".ppt" or ".pptx");
             _pdfMdAvailable ??= engines.ResolvePdfMdPython() is not null;
-            pdfMdAvailable = _pdfMdAvailable.Value;
+            pdfMdAvailable = _pdfMdAvailable.Value && (!hasPresentation || engines.HasPresentationOfficeEngine());
         }
         _targets = allTargets.Where(t =>
             (t.Id != "pdf-compress" || gsAvailable) &&
@@ -310,7 +311,10 @@ public partial class DropWindow : Window
             var failed = results.Where(r => !r.Success).ToList();
             if (failed.Count == 0)
             {
-                StatusText.Text = $"Done! Converted {results.Count} {(results.Count == 1 ? "file" : "files")}.";
+                var warnings = results.Where(r => !string.IsNullOrWhiteSpace(r.WarningMessage))
+                    .Select(r => r.WarningMessage!).Distinct().ToList();
+                StatusText.Text = $"Done! Converted {results.Count} {(results.Count == 1 ? "file" : "files")}."
+                    + (warnings.Count > 0 ? "\nNote: " + string.Join(" ", warnings) : "");
             }
             else
             {

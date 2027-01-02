@@ -332,4 +332,118 @@ doc.close()
         }
         finally { try { Directory.Delete(work, true); } catch { } }
     }
+
+    [Fact]
+    public void LibreOfficeNote_AndLostBodySlide_ProduceTopNoteAndFormulaImage()
+    {
+        var py = FindPython();
+        if (py is null) return;
+
+        var work = Path.Combine(Path.GetTempPath(), "dropshift-tdd-lonote-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(work);
+        try
+        {
+            var pdf = Path.Combine(work, "slides.pdf");
+            var outDir = Path.Combine(work, "out");
+            var gen = """
+import pymupdf, sys
+doc = pymupdf.open()
+# Slide 1: normal text
+p1 = doc.new_page(width=1920, height=1080)
+p1.insert_text((80, 120), "Normal introduction slide with plenty of readable body text content.", fontsize=28)
+# Slide 2: lost body text like LibreOffice OMML export (title + lone bullet + drawing)
+p2 = doc.new_page(width=1920, height=1080)
+p2.insert_text((80, 120), "Simple Linear Regression", fontsize=36)
+p2.insert_text((80, 200), "•", fontsize=28)
+p2.draw_rect(pymupdf.Rect(80, 300, 900, 600), color=(0, 0, 1), fill=(0.9, 0.9, 1.0))
+doc.save(sys.argv[1])
+doc.close()
+""";
+            var (gCode, _, gErr) = RunPy(py, "-c", gen, pdf);
+            Assert.True(gCode == 0, gErr);
+
+            var (code, stdout, stderr) = RunPy(py, FindScript(), pdf, outDir, "--libreoffice-note");
+            Assert.True(code == 0, stderr + stdout);
+
+            var md = File.ReadAllText(Path.Combine(outDir, "slides.md"));
+            Assert.StartsWith("> **Note:** Converted with LibreOffice — equations may be missing, check them against the original slides.", md);
+            Assert.True(File.Exists(Path.Combine(outDir, "page-02-formula.png")), "Expected page-02-formula.png for slide with lost body text");
+            Assert.Contains("page-02-formula.png", md);
+        }
+        finally { try { Directory.Delete(work, true); } catch { } }
+    }
+
+    [Fact]
+    public void FormulaPage_DropsRedundantCrop_AndCapsAllImagesAt1568Px()
+    {
+        var py = FindPython();
+        if (py is null) return;
+
+        var work = Path.Combine(Path.GetTempPath(), "dropshift-tdd-cap-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(work);
+        try
+        {
+            var pdf = Path.Combine(work, "bigslide.pdf");
+            var outDir = Path.Combine(work, "out");
+            var gen = """
+import pymupdf, sys
+def make_png(w, h, r, g, b):
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, w, h), False)
+    pix.set_rect(pix.irect, (r, g, b))
+    return pix.tobytes("png")
+
+doc = pymupdf.open()
+# Slide 1: large 1920x1080 pt slide with a large diagram (>1568px at 150dpi) AND a stacked fraction outside it
+p1 = doc.new_page(width=1920, height=1080)
+p1.insert_text((80, 120), "Large slide with diagram and stacked fraction.", fontsize=36)
+p1.insert_image(pymupdf.Rect(80, 220, 980, 820), stream=make_png(900, 600, 40, 100, 200))
+p1.insert_text((1150, 470), "Numerator", fontsize=36)
+p1.draw_rect(pymupdf.Rect(1140, 488, 1380, 491), color=(0, 0, 0), fill=(0, 0, 0))
+p1.insert_text((1140, 535), "Denominator", fontsize=36)
+
+# Slide 2: large 1920x1080 pt slide with a huge diagram (>1568px at 150dpi) and NO formula
+p2 = doc.new_page(width=1920, height=1080)
+p2.insert_text((80, 120), "Second large slide with huge diagram only.", fontsize=36)
+p2.insert_image(pymupdf.Rect(80, 220, 1840, 980), stream=make_png(1760, 760, 200, 90, 40))
+doc.save(sys.argv[1])
+doc.close()
+""";
+            var (gCode, _, gErr) = RunPy(py, "-c", gen, pdf);
+            Assert.True(gCode == 0, gErr);
+
+            var (code, stdout, stderr) = RunPy(py, FindScript(), pdf, outDir);
+            Assert.True(code == 0, stderr + stdout);
+
+            var pngs = Directory.GetFiles(outDir, "*.png").Select(Path.GetFileName).OrderBy(n => n).ToList();
+            // Slide 1 must have ONLY page-01-formula.png (no redundant page-01-fig-1.png)
+            Assert.DoesNotContain(pngs, n => n!.StartsWith("page-01-fig-"));
+            Assert.Contains("page-01-formula.png", pngs);
+            // Slide 2 keeps its diagram crop
+            Assert.Contains("page-02-fig-1.png", pngs);
+
+            var md = File.ReadAllText(Path.Combine(outDir, "bigslide.md"));
+            Assert.DoesNotContain("page-01-fig-", md);
+
+            // Every saved PNG must have longest side <= 1568 px
+            var check = """
+import json, pymupdf, pathlib, sys
+dims = {}
+for p in sorted(pathlib.Path(sys.argv[1]).glob("*.png")):
+    pm = pymupdf.Pixmap(str(p))
+    dims[p.name] = [pm.width, pm.height]
+    pm = None
+print(json.dumps(dims))
+""";
+            var (cCode, cOut, cErr) = RunPy(py, "-c", check, outDir);
+            Assert.True(cCode == 0, cErr);
+            using var jdoc = System.Text.Json.JsonDocument.Parse(cOut);
+            foreach (var prop in jdoc.RootElement.EnumerateObject())
+            {
+                var w = prop.Value[0].GetInt32();
+                var h = prop.Value[1].GetInt32();
+                Assert.True(Math.Max(w, h) <= 1568, $"{prop.Name} exceeded 1568 px: {w}x{h}");
+            }
+        }
+        finally { try { Directory.Delete(work, true); } catch { } }
+    }
 }

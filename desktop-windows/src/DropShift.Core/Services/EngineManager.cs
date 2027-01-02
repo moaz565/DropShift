@@ -91,6 +91,10 @@ public sealed class EngineManager
         try { return Type.GetTypeFromProgID(progId) is not null; } catch { return false; }
     }
 
+    /// <summary>True when PowerPoint COM or LibreOffice is available to convert .ppt/.pptx to PDF.</summary>
+    public bool HasPresentationOfficeEngine() =>
+        IsComInstalled("PowerPoint.Application") || ResolveLibreOffice() is not null;
+
     public string RequireFfmpeg() => ResolveFfmpeg() ?? throw new EngineMissingException("ffmpeg", "FFmpeg", "Gyan.FFmpeg");
     public string RequireMutool() => ResolveMutool() ?? throw new EngineMissingException("mutool", "MuPDF (mutool)", "ArtifexSoftware.mutool");
     public string RequireGhostscript() => ResolveGhostscript()

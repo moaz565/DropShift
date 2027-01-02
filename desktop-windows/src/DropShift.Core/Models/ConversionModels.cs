@@ -104,7 +104,8 @@ public sealed record ConversionResult(
     long ElapsedMs,
     string? ErrorMessage = null,
     string? MissingEngineId = null,
-    int ImageCount = 0);
+    int ImageCount = 0,
+    string? WarningMessage = null);
 
 public sealed record ConversionProgress(
     int FileIndex,

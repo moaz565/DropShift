@@ -32,8 +32,12 @@ public partial class OptionsWindow : Window
         var gsAvailable = engines.ResolveGhostscript() is not null;
 
         // pdf-compress and pdf-md are offered only when their detect-only engines are installed.
+        // For .ppt/.pptx, pdf-md additionally requires an Office engine (PowerPoint COM or LibreOffice).
         var allTargets = FormatRouter.GetValidTargets(files);
-        var pdfMdAvailable = allTargets.Any(t => t.Id == "pdf-md") && engines.ResolvePdfMdPython() is not null;
+        var hasPresentation = files.Any(f => Path.GetExtension(f).ToLowerInvariant() is ".ppt" or ".pptx");
+        var pdfMdAvailable = allTargets.Any(t => t.Id == "pdf-md")
+            && engines.ResolvePdfMdPython() is not null
+            && (!hasPresentation || engines.HasPresentationOfficeEngine());
         _targets = allTargets.Where(t =>
             (t.Id != "pdf-compress" || gsAvailable) &&
             (t.Id != "pdf-md" || pdfMdAvailable)).ToList();
@@ -175,7 +179,18 @@ public partial class OptionsWindow : Window
             var results = await Task.Run(() => engine.ConvertAsync(_files, target, options, _prefs, progress, _cts.Token));
 
             var failed = results.Where(r => !r.Success).ToList();
-            if (failed.Count == 0) { Close(); return; }
+            if (failed.Count == 0)
+            {
+                var warnings = results.Where(r => !string.IsNullOrWhiteSpace(r.WarningMessage))
+                    .Select(r => r.WarningMessage!).Distinct().ToList();
+                if (warnings.Count > 0)
+                {
+                    StatusText.Text = "Done. Note: " + string.Join(" ", warnings);
+                    return;
+                }
+                Close();
+                return;
+            }
 
             StatusText.Text = string.Join("\n", failed.Select(f => f.ErrorMessage).Take(3));
             _missingWingetId = failed.FirstOrDefault(f => f.MissingEngineId is not null)?.MissingEngineId;

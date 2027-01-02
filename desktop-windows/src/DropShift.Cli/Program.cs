@@ -144,6 +144,9 @@ internal static class Program
                     ? $"Saved Markdown + diagrams.pdf ({totalImgs} {(totalImgs == 1 ? "diagram" : "diagrams")}) to:\n{ok.OutputPath}"
                     : $"Saved Markdown + {totalImgs} {(totalImgs == 1 ? "diagram image" : "diagram images")} to:\n{ok.OutputPath}";
                 if (!prefs.PdfMdCombineDiagrams && totalImgs > 15) msg += "\n\nWarning: More than 15 images were saved. Check the folder before attaching everything to an AI chat.";
+                var warnings = results.Where(r => r.Success && !string.IsNullOrWhiteSpace(r.WarningMessage))
+                    .Select(r => r.WarningMessage!).Distinct().ToList();
+                if (warnings.Count > 0) msg += "\n\nNote: " + string.Join(" ", warnings);
                 Ui.Info(msg);
             }
         }

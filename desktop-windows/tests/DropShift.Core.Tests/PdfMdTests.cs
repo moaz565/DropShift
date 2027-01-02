@@ -23,6 +23,28 @@ public class PdfMdTests
     }
 
     [Fact]
+    public void BuildDryRunPlan_GatesPptAndPptxPdfMdOnBothPythonAndOffice()
+    {
+        var prefs = SettingsStore.Load();
+        var engines = new EngineManager(prefs);
+        var hasPy = engines.ResolvePdfMdPython() is not null;
+        var hasOffice = engines.HasPresentationOfficeEngine();
+
+        var plan = ContextMenuRegistrar.BuildDryRunPlan(prefs);
+        foreach (var ext in new[] { "ppt", "pptx" })
+        {
+            var hasVerb = plan.CreateKeys.Any(k =>
+                k.SubKeyPath.StartsWith($@"Software\Classes\SystemFileAssociations\.{ext}\shell\DropShift\shell\") &&
+                k.SubKeyPath.EndsWith("_pdf-md"));
+            Assert.Equal(hasPy && hasOffice, hasVerb);
+        }
+        // .docx must never get pdf-md
+        Assert.DoesNotContain(plan.CreateKeys, k =>
+            k.SubKeyPath.StartsWith(@"Software\Classes\SystemFileAssociations\.docx\shell\DropShift\shell\") &&
+            k.SubKeyPath.EndsWith("_pdf-md"));
+    }
+
+    [Fact]
     public async Task ConvertPdfMd_LectureArabicScannedConflictsAndCancel()
     {
         var py = FindEvalPython();

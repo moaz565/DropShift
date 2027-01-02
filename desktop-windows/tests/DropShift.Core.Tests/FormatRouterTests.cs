@@ -75,6 +75,24 @@ public class GetValidTargetsTests
         Assert.Contains(targets, t => t.Id == "docx-md");
         Assert.Contains(targets, t => t.Id == "docx-html");
         Assert.Contains(targets, t => t.Id == "pdf");
+        Assert.DoesNotContain(targets, t => t.Id == "pdf-md");
+    }
+
+    [Theory]
+    [InlineData("deck.ppt")]
+    [InlineData("deck.pptx")]
+    [InlineData("doc.pdf")]
+    public void PdfPptPptxOfferPdfMd(string fileName)
+    {
+        var targets = FormatRouter.GetValidTargets(new[] { P(fileName) });
+        Assert.Contains(targets, t => t.Id == "pdf-md");
+    }
+
+    [Fact]
+    public void NonPresentationOfficeFilesDoNotOfferPdfMd()
+    {
+        foreach (var f in new[] { "a.doc", "a.rtf", "a.odt", "a.odp", "a.xls", "a.xlsx" })
+            Assert.DoesNotContain(FormatRouter.GetValidTargets(new[] { P(f) }), t => t.Id == "pdf-md");
     }
 
     [Fact]

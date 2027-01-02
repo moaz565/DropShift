@@ -344,8 +344,24 @@ public sealed class ConversionEngine
         Directory.CreateDirectory(outTmpDir);
         var scriptPath = Path.Combine(workDir, "pdf_to_md.py");
 
+        var inputExt = Path.GetExtension(fullInput).TrimStart('.').ToLowerInvariant();
+        var isPresentation = inputExt is "ppt" or "pptx";
+        string pdfInput = fullInput;
+        string? officeEngine = null;
+        string? warningMessage = null;
+
         try
         {
+            if (isPresentation)
+            {
+                report(null, "Converting presentation to temporary PDF");
+                var tempPdfPath = Path.Combine(workDir, stem + ".pdf");
+                officeEngine = await new PdfExporter(_engines).ConvertAsync(fullInput, tempPdfPath, ct);
+                pdfInput = tempPdfPath;
+                if (officeEngine.Contains("LibreOffice", StringComparison.OrdinalIgnoreCase))
+                    warningMessage = "equations may be missing, check them against the original slides.";
+            }
+
             using (var resStream = typeof(ConversionEngine).Assembly.GetManifestResourceStream("DropShift.Core.Assets.pdf_to_md.py")
                 ?? throw new InvalidOperationException("Embedded pdf_to_md.py resource not found."))
             using (var fs = File.Create(scriptPath))
@@ -357,13 +373,16 @@ public sealed class ConversionEngine
 
             var imageCount = 0;
             string? lastError = null;
+            string? formulaPagesInfo = null;
             var argsList = new List<string>
             {
-                scriptPath, fullInput, outTmpDir,
+                scriptPath, pdfInput, outTmpDir,
                 "--dpi", dpi.ToString(System.Globalization.CultureInfo.InvariantCulture)
             };
             if (prefs.PdfMdCombineDiagrams)
                 argsList.Add("--combine-pdf");
+            if (warningMessage is not null)
+                argsList.Add("--libreoffice-note");
             var args = argsList;
 
             ProcessResult res;
@@ -382,6 +401,8 @@ public sealed class ConversionEngine
                             using var doc = System.Text.Json.JsonDocument.Parse(line["RESULT:".Length..]);
                             if (doc.RootElement.TryGetProperty("images", out var imgEl))
                                 imageCount = imgEl.GetInt32();
+                            if (doc.RootElement.TryGetProperty("formula_pages", out var fpEl))
+                                formulaPagesInfo = fpEl.GetRawText();
                         }
                         catch { }
                     }
@@ -405,8 +426,11 @@ public sealed class ConversionEngine
                 totalBytes += new FileInfo(dstFile).Length;
             }
 
-            Log.Info($"OK  pdf-md  {Path.GetFileName(fullInput)}  ->  {targetDir}  [PyMuPDF4LLM ({imageCount} images)] {sw.ElapsedMilliseconds} ms");
-            return new ConversionResult(true, targetDir, $"PyMuPDF4LLM ({dpi} DPI)", originalBytes, totalBytes, sw.ElapsedMilliseconds, ImageCount: imageCount);
+            var engineUsed = officeEngine is null
+                ? $"PyMuPDF4LLM ({dpi} DPI)"
+                : $"{officeEngine} → PyMuPDF4LLM ({dpi} DPI)";
+            Log.Info($"OK  pdf-md  {Path.GetFileName(fullInput)}  ->  {targetDir}  [{engineUsed}, {imageCount} images, formula_pages={formulaPagesInfo ?? "[]"}] {sw.ElapsedMilliseconds} ms");
+            return new ConversionResult(true, targetDir, engineUsed, originalBytes, totalBytes, sw.ElapsedMilliseconds, ImageCount: imageCount, WarningMessage: warningMessage);
         }
         finally
         {
